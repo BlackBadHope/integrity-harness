@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "integrity-harness"
+version = "1.0.1"
+description = "Minimal zero-dependency Control & Verification Plane for stateless K-way LLM worker waves and LIVE_PROOF patch verification."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+authors = [
+  {name = "Integrity Harness Contributors"}
+]
+keywords = ["llm", "agents", "kv-cache", "verification", "mcp", "swe-bench", "prefix-caching"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+
+[project.urls]
+Homepage = "https://integrityharness.dev"
+Repository = "https://github.com/BlackBadHope/integrity-harness"
+Issues = "https://github.com/BlackBadHope/integrity-harness/issues"
+
+[project.scripts]
+waveproof = "waveproof.cli:main"
+integrity-harness = "waveproof.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,13 @@
+DRAFT FOR LEGAL REVIEW — BSL 1.1 Additional Use Grant Patch (Tier 2: Integrity Core)
+
+Additional Use Grant:
+You may make non-production use of the Licensed Work solely for:
+  (a) non-commercial academic research or benchmark reproduction;
+  (b) evaluation and staging testing; or
+  (c) solo personal operation by a single natural person on at most one (1) host node.
+
+Any production deployment by a legal entity, multi-operator team, or hosted/managed
+service offering requires a separate Commercial License from the Licensor.
+
+Change Date: Four (4) years from the release date of each version.
+Change License: Apache License, Version 2.0.

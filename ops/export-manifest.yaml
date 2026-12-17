@@ -1,0 +1,23 @@
+# Deny-by-default allowlist for Clean-Room Export Gateway
+version: 1
+repo_target: integrity-harness/integrity-harness
+line_endings: LF
+timezone: UTC
+allowed_paths:
+  - waveproof/pyproject.toml
+  - waveproof/README.md
+  - waveproof/LICENSE
+  - waveproof/NOTICE
+  - waveproof/SECURITY.md
+  - waveproof/SUPPORT.md
+  - waveproof/DISCLAIMER.md
+  - waveproof/DATA_FLOW.md
+  - waveproof/src/waveproof/
+  - waveproof/tests/
+forbidden_always:
+  - "**/.git/**"
+  - "**/.env*"
+  - "**/privacy_airlock/**"
+  - "**/pantheon/**"
+  - "**/rsi/**"
+  - "**/uroboros/**"
