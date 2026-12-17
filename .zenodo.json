@@ -1,5 +1,5 @@
 {
-  "title": "Integrity Harness (waveproof) v1.0.0: Stateless K-Way Worker Waves and LIVE_PROOF Verification",
+  "title": "Integrity Harness (waveproof) v1.0.1: Stateless K-Way Worker Waves and LIVE_PROOF Verification",
   "upload_type": "software",
   "description": "Minimal zero-dependency Apache-2.0 Control & Verification Plane implementing byte-exact KV-prefix invariance locking across K-way stateless worker waves and isolated anti-test-tampering LIVE_PROOF verification with drift_receipt.v1 SHA-256 receipts.",
   "license": "Apache-2.0",

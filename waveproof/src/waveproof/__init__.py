@@ -1,4 +1,4 @@
-"""Integrity Harness (waveproof) — Minimal Reproducible Slice v1.0.0."""
+"""Integrity Harness (waveproof) — Minimal Reproducible Slice v1.0.1."""
 
 __version__ = "1.0.1"
 

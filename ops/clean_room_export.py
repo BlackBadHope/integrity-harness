@@ -7,8 +7,8 @@ import re
 import sys
 
 FORBIDDEN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("Windows user path", re.compile(r"[A-Za-z]:\\Users\\", re.IGNORECASE)),
-    ("Windows non-system drive path", re.compile(r"\b[D-Z]:\\[A-Za-z0-9_.-]+\\", re.IGNORECASE)),
+    ("Windows user path", re.compile(r"[A-Za-z]:[/\\]Users[/\\]", re.IGNORECASE)),
+    ("Windows non-system drive path", re.compile(r"\b[D-Z]:[/\\][A-Za-z0-9_.-]+[/\\]", re.IGNORECASE)),
     ("RFC 1918 10.x", re.compile(r"\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")),
     ("RFC 1918 192.168.x", re.compile(r"\b192\.168\.\d{1,3}\.\d{1,3}\b")),
     ("RFC 1918 172.16-31.x", re.compile(r"\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b")),
@@ -37,7 +37,7 @@ def scan_tree(root: Path, allow_root_git: bool = False) -> list[str]:
             continue
         if not path.is_file():
             continue
-        if path.name == "clean_room_export.py":
+        if path.resolve() == Path(__file__).resolve():
             continue
         try:
             text = path.read_text(encoding="utf-8")
