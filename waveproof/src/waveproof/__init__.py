@@ -1,6 +1,6 @@
-"""Integrity Harness (waveproof) — Minimal Reproducible Slice v1.0.1."""
+"""Integrity Harness (waveproof) — Minimal Reproducible Slice v1.0.2."""
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 from .wave_kernel import CanonicalPrefix, BudgetGuard, WaveRequest, WaveResult, run_stateless_wave
 from .controller import HybridController, TaskSpec, ControllerOutcome

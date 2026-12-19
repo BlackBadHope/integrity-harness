@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "integrity-harness"
-version = "1.0.1"
+version = "1.0.2"
 description = "Minimal zero-dependency Control & Verification Plane for stateless K-way LLM worker waves and LIVE_PROOF patch verification."
 readme = "README.md"
 license = {text = "Apache-2.0"}

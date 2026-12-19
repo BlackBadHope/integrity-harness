@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -10,31 +11,176 @@ import time
 from . import __version__
 from .benchmark import build_mini_kv_tasks, replay_worker
 from .controller import HybridController
-from .wave_kernel import BudgetGuard, detect_provider
+from .live_proof import LiveProofVerifier
+from .wave_kernel import BudgetGuard, CanonicalPrefix, WaveRequest, detect_provider, run_stateless_wave
+
+
+_MCP_TOOLS: list[dict] = [
+    {
+        "name": "fanout_explore",
+        "description": "Stateless K-way read-only fan-out with byte-exact prefix lock.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prefix_text": {"type": "string", "description": "Shared canonical prompt prefix."},
+                "roles": {"type": "array", "items": {"type": "string"}, "description": "Worker role IDs."},
+                "provider": {"type": "string", "enum": ["replay", "gemini", "openai", "anthropic"], "default": "replay"},
+                "max_cost_usd": {"type": "number", "default": 0.45},
+            },
+            "required": ["prefix_text", "roles"],
+        },
+    },
+    {
+        "name": "fdcr_adjudicate",
+        "description": "Deterministic conflict resolution across worker outputs via majority vote.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "worker_outputs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Candidate verdict/answer strings from parallel workers.",
+                }
+            },
+            "required": ["worker_outputs"],
+        },
+    },
+    {
+        "name": "live_proof_verify",
+        "description": "Isolated unittest verification with anti-tampering ProofReceipt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "base_files": {"type": "object", "additionalProperties": {"type": "string"}},
+                "patch_files": {"type": "object", "additionalProperties": {"type": "string"}},
+                "protected_test_paths": {"type": "array", "items": {"type": "string"}},
+                "timeout_s": {"type": "number", "default": 30.0},
+            },
+            "required": ["task_id", "base_files", "patch_files", "protected_test_paths"],
+        },
+    },
+]
+
+
+def _write_jsonrpc(payload: dict) -> None:
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+def _handle_mcp_tool_call(name: str, arguments: dict) -> dict:
+    if name == "fanout_explore":
+        prefix_text = arguments.get("prefix_text")
+        roles = arguments.get("roles")
+        if not isinstance(prefix_text, str) or not isinstance(roles, list) or not roles:
+            raise ValueError("fanout_explore requires string 'prefix_text' and non-empty array 'roles'")
+        provider = str(arguments.get("provider", "replay"))
+        max_cost = float(arguments.get("max_cost_usd", 0.45))
+        prefix = CanonicalPrefix.from_text(prefix_text)
+        reqs = [WaveRequest(role_id=str(r), prefix=prefix, suffix_prompt=f"ROLE={r}") for r in roles]
+        results = run_stateless_wave(
+            reqs,
+            provider=provider,
+            budget=BudgetGuard(max_cost_usd=max_cost),
+            max_workers=len(reqs),
+            replay_fn=replay_worker,
+        )
+        return {
+            "prefix_sha256": prefix.prefix_sha256,
+            "worker_count": len(results),
+            "outputs": [{"role_id": r.role_id, "output_text": r.output_text, "cost_usd": r.estimated_cost_usd} for r in results],
+        }
+
+    if name == "fdcr_adjudicate":
+        outputs = arguments.get("worker_outputs")
+        if not isinstance(outputs, list) or not outputs:
+            raise ValueError("fdcr_adjudicate requires non-empty array 'worker_outputs'")
+        normalized = [str(o).strip() for o in outputs]
+        counts = Counter(normalized)
+        # Deterministic tie-break: highest count, then lexicographically first
+        winner, votes = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+        return {
+            "adjudicated": winner,
+            "votes": votes,
+            "total": len(normalized),
+            "unanimous": votes == len(normalized),
+            "counts": dict(sorted(counts.items())),
+        }
+
+    if name == "live_proof_verify":
+        task_id = str(arguments.get("task_id", ""))
+        base_files = arguments.get("base_files")
+        patch_files = arguments.get("patch_files")
+        protected = arguments.get("protected_test_paths")
+        timeout_s = float(arguments.get("timeout_s", 30.0))
+        if not task_id or not isinstance(base_files, dict) or not isinstance(patch_files, dict) or not isinstance(protected, list):
+            raise ValueError("live_proof_verify requires task_id, base_files, patch_files, and protected_test_paths")
+        receipt = LiveProofVerifier(timeout_s=timeout_s).verify(
+            task_id=task_id,
+            base_files=base_files,
+            patch_files=patch_files,
+            protected_test_paths=[str(p) for p in protected],
+        )
+        return receipt.to_dict()
+
+    raise KeyError(f"Unknown tool: {name}")
 
 
 def _serve_mcp_stdio() -> int:
-    """Minimal 3-primitive JSON-RPC 2.0 stdio MCP stub (fanout_explore, fdcr_adjudicate, live_proof_verify)."""
-    tools = [
-        {"name": "fanout_explore", "description": "Stateless K-way read-only fan-out with byte-exact prefix lock."},
-        {"name": "fdcr_adjudicate", "description": "Deterministic conflict resolution across worker outputs."},
-        {"name": "live_proof_verify", "description": "Isolated unittest verification with anti-tampering ProofReceipt."},
-    ]
+    """Real 3-primitive JSON-RPC 2.0 stdio MCP server (fanout_explore, fdcr_adjudicate, live_proof_verify)."""
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
             continue
-        req = json.loads(raw)
+        try:
+            req = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            _write_jsonrpc({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}})
+            continue
+        if not isinstance(req, dict):
+            _write_jsonrpc({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}})
+            continue
+
         method = req.get("method")
+        has_id = "id" in req
         req_id = req.get("id")
+
+        # JSON-RPC 2.0: notifications have no 'id' and MUST NOT receive a response
+        if not has_id:
+            continue
+
         if method == "initialize":
-            res = {"protocolVersion": "2024-11-05", "serverInfo": {"name": "integrity-harness", "version": __version__}, "capabilities": {"tools": {}}}
+            res = {
+                "protocolVersion": "2024-11-05",
+                "serverInfo": {"name": "integrity-harness", "version": __version__},
+                "capabilities": {"tools": {}},
+            }
+            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": res})
         elif method == "tools/list":
-            res = {"tools": tools}
+            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _MCP_TOOLS}})
+        elif method == "tools/call":
+            params = req.get("params") or {}
+            tool_name = params.get("name", "")
+            tool_args = params.get("arguments") or {}
+            try:
+                out = _handle_mcp_tool_call(str(tool_name), dict(tool_args))
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(out)}],
+                        "structuredContent": out,
+                        "isError": False,
+                    },
+                })
+            except KeyError as exc:
+                _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
+            except (TypeError, ValueError) as exc:
+                _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
+            except Exception as exc:  # pragma: no cover - defensive RPC envelope
+                _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"Internal error: {exc}"}})
         else:
-            res = {"ok": True, "echo_method": method}
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": res}) + "\n")
-        sys.stdout.flush()
+            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
     return 0
 
 

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -67,6 +68,7 @@ class BudgetGuard:
             raise ValueError("max_cost_usd must be non-negative")
         self.max_cost_usd = max_cost_usd
         self.spent_usd = 0.0
+        self._lock = threading.Lock()
 
     def estimate_call_usd(self, prompt_chars: int, max_output_tokens: int = 512) -> float:
         input_tokens = max(1, prompt_chars // 4)
@@ -75,11 +77,12 @@ class BudgetGuard:
         ) * self.OUTPUT_USD_PER_M
 
     def reserve(self, estimated_usd: float) -> None:
-        if self.spent_usd + estimated_usd > self.max_cost_usd + 1e-12:
-            raise BudgetExceededError(
-                f"Projected spend ${self.spent_usd + estimated_usd:.4f} exceeds hard cap ${self.max_cost_usd:.4f}"
-            )
-        self.spent_usd += estimated_usd
+        with self._lock:
+            if self.spent_usd + estimated_usd > self.max_cost_usd + 1e-12:
+                raise BudgetExceededError(
+                    f"Projected spend ${self.spent_usd + estimated_usd:.4f} exceeds hard cap ${self.max_cost_usd:.4f}"
+                )
+            self.spent_usd += estimated_usd
 
 
 def detect_provider(preferred: str = "auto") -> str:
