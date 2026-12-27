@@ -6,6 +6,8 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](waveproof/LICENSE)
 [![Website](https://img.shields.io/badge/Web-integrityharness.dev-0b0b0c)](https://integrityharness.dev)
 
+> **Live Browser PR Auditor:** Measure real AI-PR slop, 48h hunk-thrash loops, and CI burn with zero login at **[prburn.pages.dev](https://prburn.pages.dev)** ([BlackBadHope/prburn](https://github.com/BlackBadHope/prburn), MIT).
+
 - **Python 3.11+ stdlib only** (`dependencies = []`) — auditable in minutes.
 - **Byte-exact KV prefix invariance lock** (`assert len({r.prefix_sha256}) == 1`) for Gemini Context Caching, SGLang RadixAttention, and vLLM Automatic Prefix Caching.
 - **Anti-test-tampering `LIVE_PROOF` verifier** emitting SHA-256 `drift_receipt.v1` attestation receipts.
@@ -34,3 +36,4 @@ waveproof --mcp-stdio
 - **PyPI Package:** [https://pypi.org/project/integrity-harness/](https://pypi.org/project/integrity-harness/)
 - **Companion Systems Paper (v5.1):** [BlackBadHope/cloud-stateless-worker-waves](https://github.com/BlackBadHope/cloud-stateless-worker-waves)
 - **AI-Agent PR Forensics CLI:** [BlackBadHope/causal-damper](https://github.com/BlackBadHope/causal-damper)
+- **Live Browser AI-PR Slop & CI Burn Auditor:** [prburn.pages.dev](https://prburn.pages.dev) ([BlackBadHope/prburn](https://github.com/BlackBadHope/prburn))
