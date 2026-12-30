@@ -44,7 +44,24 @@ jobs:
       - name: Verify OS sandbox backend availability on Linux
         if: runner.os == 'Linux'
         run: |
-          python -c "from waveproof.live_proof import detect_sandbox_backend; b = detect_sandbox_backend(); print('sandbox_backend=', b); assert b in ('bwrap', 'unshare'), f'No working Linux sandbox backend: {b}'"
+          python - << 'EOF'
+          import pathlib, subprocess, sys, tempfile
+          from waveproof.live_proof import _build_bwrap_cmd, _build_unshare_cmd, detect_sandbox_backend
+          b = detect_sandbox_backend()
+          print("sandbox_backend=", b)
+          if b is None:
+              with tempfile.TemporaryDirectory() as d:
+                  base = pathlib.Path(d)
+                  w, e, n = base / "w", base / "e", base / "n"
+                  w.mkdir(); e.mkdir(); n.mkdir()
+                  for name, cmd in (
+                      ("bwrap", _build_bwrap_cmd(w, e, [sys.executable, "-I", "-c", "print('OK')"])),
+                      ("unshare", _build_unshare_cmd(n, w, [sys.executable, "-I", "-c", "print('OK')"])),
+                  ):
+                      p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                      print(name, "rc=", p.returncode, "out=", repr(p.stdout), "err=", repr(p.stderr))
+              raise SystemExit(1)
+          EOF
 
       - name: Run unit and adversarial attack tests
         working-directory: waveproof

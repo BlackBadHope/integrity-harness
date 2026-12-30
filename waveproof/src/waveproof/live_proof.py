@@ -122,9 +122,19 @@ def _build_bwrap_cmd(
         "--unshare-uts",
         "--die-with-parent",
         "--new-session",
-        "--ro-bind",
+        "--tmpfs",
         "/",
-        "/",
+    ]
+    for name in ("usr", "lib", "lib64", "bin", "sbin", "etc", "opt"):
+        host_p = f"/{name}"
+        if os.path.islink(host_p):
+            cmd.extend(["--symlink", os.readlink(host_p), host_p])
+        elif os.path.isdir(host_p):
+            cmd.extend(["--ro-bind", host_p, host_p])
+    extra_ro = _extra_ro_prefix_for_python()
+    if extra_ro and os.path.isdir(extra_ro):
+        cmd.extend(["--ro-bind", extra_ro, extra_ro])
+    cmd.extend([
         "--dev",
         "/dev",
         "--proc",
@@ -132,14 +142,16 @@ def _build_bwrap_cmd(
         "--ro-bind",
         str(empty_dir),
         "/tmp",
-    ]
-    for host_path in ("/var/tmp", "/dev/shm", "/run"):
-        if os.path.isdir(host_path):
-            cmd.extend(["--ro-bind", str(empty_dir), host_path])
-    cmd.extend(["--bind", str(work_dir), "/work"])
+        "--ro-bind",
+        str(empty_dir),
+        "/var/tmp",
+        "--bind",
+        str(work_dir),
+        "/work",
+    ])
     if tests_ro_dir is not None:
         cmd.extend(["--ro-bind", str(tests_ro_dir), "/tests_ro"])
-    cmd.extend(["--chdir", "/work", "--"])
+    cmd.extend(["--remount-ro", "/", "--chdir", "/work", "--"])
     cmd.extend(inner_cmd)
     return cmd
 
@@ -826,7 +838,7 @@ def _hash_files(root: Path, rel_paths: list[str]) -> str:
 
 def _minimal_subprocess_env() -> dict[str, str]:
     """Construct a minimal env so parent secrets/tokens cannot leak into verified test processes."""
-    keep_keys = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT")
+    keep_keys = ("PATH", "LD_LIBRARY_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT")
     env: dict[str, str] = {k: os.environ[k] for k in keep_keys if k in os.environ}
     env["PYTHONNOUSERSITE"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
