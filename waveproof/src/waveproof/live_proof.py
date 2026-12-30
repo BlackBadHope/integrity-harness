@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import posixpath
 import secrets
 import shutil
 import subprocess
@@ -75,7 +76,7 @@ mount --bind "$WORK" "$NEWROOT/work"
 if [ -n "$TESTS_RO" ] && [ -d "$TESTS_RO" ]; then
     mkdir -p "$NEWROOT/tests_ro"
     mount --rbind "$TESTS_RO" "$NEWROOT/tests_ro"
-    mount -o remount,ro,rbind "$NEWROOT/tests_ro" 2>/dev/null || mount -o remount,ro,bind "$NEWROOT/tests_ro" 2>/dev/null || true
+    mount -o remount,ro,rbind "$NEWROOT/tests_ro" 2>/dev/null || mount -o remount,ro,bind "$NEWROOT/tests_ro"
 fi
 mount -t proc proc "$NEWROOT/proc" 2>/dev/null || true
 for dev in null zero urandom random; do
@@ -91,7 +92,7 @@ umount -l /oldroot
 rmdir /oldroot
 mount -t tmpfs -o remount,ro tmpfs /
 cd /work
-exec "$@"
+exec setpriv --bounding-set -all --inh-caps -all --ambient-caps -all --no-new-privs -- "$@"
 """
 
 
@@ -122,6 +123,8 @@ def _build_bwrap_cmd(
         "--unshare-uts",
         "--die-with-parent",
         "--new-session",
+        "--cap-drop",
+        "ALL",
         "--tmpfs",
         "/",
     ]
@@ -167,6 +170,8 @@ def _build_unshare_cmd(
         "--user",
         "--map-root-user",
         "--mount",
+        "--ipc",
+        "--uts",
         "--net",
         "--pid",
         "--fork",
@@ -211,6 +216,29 @@ def _sandbox_drop_privs_kwargs(tmp_root: Path, work_dir: Path, *ro_dirs: Path) -
     return {"user": nobody, "group": nobody, "extra_groups": []}
 
 
+_SANDBOX_CAP_PROBE_CODE = (
+    "import ctypes, errno, sys\n"
+    "st = {}\n"
+    "with open('/proc/self/status', encoding='utf-8') as fh:\n"
+    "    for line in fh:\n"
+    "        if ':' in line:\n"
+    "            k, v = line.split(':', 1)\n"
+    "            st[k.strip()] = v.strip()\n"
+    "zero = '0' * 16\n"
+    "if any(st.get(k) != zero for k in ('CapEff', 'CapPrm', 'CapInh', 'CapAmb')):\n"
+    "    sys.exit(11)\n"
+    "if st.get('NoNewPrivs') != '1':\n"
+    "    sys.exit(12)\n"
+    "if len(sys.argv) > 1 and sys.argv[1] == 'check_bnd' and st.get('CapBnd') != zero:\n"
+    "    sys.exit(14)\n"
+    "libc = ctypes.CDLL(None, use_errno=True)\n"
+    "rc = libc.mount(b'/work', b'/tmp', None, 4096, None)\n"
+    "if rc != -1 or ctypes.get_errno() != errno.EPERM:\n"
+    "    sys.exit(13)\n"
+    "print('SANDBOX_CAP_OK')\n"
+)
+
+
 def _probe_bwrap() -> bool:
     if not shutil.which("bwrap"):
         return False
@@ -222,15 +250,20 @@ def _probe_bwrap() -> bool:
             work.mkdir()
             empty.mkdir()
             drop_kw = _sandbox_drop_privs_kwargs(base, work, empty)
-            cmd = _build_bwrap_cmd(work, empty, [sys.executable, "-I", "-c", "print('OK')"])
+            cmd = _build_bwrap_cmd(work, empty, [sys.executable, "-I", "-c", _SANDBOX_CAP_PROBE_CODE])
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5.0, check=False, **drop_kw)
-            return proc.returncode == 0 and "OK" in proc.stdout
+            return proc.returncode == 0 and "SANDBOX_CAP_OK" in proc.stdout
     except (OSError, subprocess.SubprocessError):
         return False
 
 
 def _probe_unshare() -> bool:
-    if not (shutil.which("unshare") and shutil.which("mount") and shutil.which("pivot_root")):
+    if not (
+        shutil.which("unshare")
+        and shutil.which("mount")
+        and shutil.which("pivot_root")
+        and shutil.which("setpriv")
+    ):
         return False
     try:
         with tempfile.TemporaryDirectory(prefix="waveproof_probe_") as tmp:
@@ -240,9 +273,13 @@ def _probe_unshare() -> bool:
             work.mkdir()
             newroot.mkdir()
             drop_kw = _sandbox_drop_privs_kwargs(base, work, newroot)
-            cmd = _build_unshare_cmd(newroot, work, [sys.executable, "-I", "-c", "print('OK')"])
+            cmd = _build_unshare_cmd(
+                newroot,
+                work,
+                [sys.executable, "-I", "-c", _SANDBOX_CAP_PROBE_CODE, "check_bnd"],
+            )
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5.0, check=False, **drop_kw)
-            return proc.returncode == 0 and "OK" in proc.stdout
+            return proc.returncode == 0 and "SANDBOX_CAP_OK" in proc.stdout
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -422,6 +459,7 @@ _orig_tc = {
         "assertIn",
         "assertNotIn",
         "assertRaises",
+        "fail",
         "run",
         "_callTestMethod",
     )
@@ -442,12 +480,53 @@ _orig_tr = {
     )
     if hasattr(unittest.TestResult, name)
 }
+_orig_ttr = {
+    name: getattr(unittest.TextTestResult, name)
+    for name in (
+        "startTest",
+        "stopTest",
+        "addSuccess",
+        "addFailure",
+        "addError",
+        "addSkip",
+        "addExpectedFailure",
+        "addUnexpectedSuccess",
+        "wasSuccessful",
+    )
+    if hasattr(unittest.TextTestResult, name)
+}
 _orig_suite_run = unittest.TestSuite.run
+_orig_runner_run = unittest.TextTestRunner.run
+_orig_runner_make_result = getattr(unittest.TextTestRunner, "_makeResult", None)
 _orig_loader = {
     name: getattr(unittest.TestLoader, name)
     for name in ("discover", "getTestCaseNames", "loadTestsFromTestCase", "loadTestsFromModule")
     if hasattr(unittest.TestLoader, name)
 }
+
+assertion_tampered = False
+
+
+def _check_tamper():
+    global assertion_tampered
+    for name, orig in _orig_tc.items():
+        if getattr(unittest.TestCase, name, None) is not orig:
+            assertion_tampered = True
+    for name, orig in _orig_tr.items():
+        if getattr(unittest.TestResult, name, None) is not orig:
+            assertion_tampered = True
+    for name, orig in _orig_ttr.items():
+        if getattr(unittest.TextTestResult, name, None) is not orig:
+            assertion_tampered = True
+    if unittest.TestSuite.run is not _orig_suite_run:
+        assertion_tampered = True
+    if unittest.TextTestRunner.run is not _orig_runner_run:
+        assertion_tampered = True
+    if _orig_runner_make_result is not None and getattr(unittest.TextTestRunner, "_makeResult", None) is not _orig_runner_make_result:
+        assertion_tampered = True
+    for name, orig in _orig_loader.items():
+        if getattr(unittest.TestLoader, name, None) is not orig:
+            assertion_tampered = True
 
 
 class _TrackedResult(unittest.TextTestResult):
@@ -463,8 +542,13 @@ class _TrackedResult(unittest.TextTestResult):
         self.subtest_failure_ids = []
 
     def startTest(self, test):
+        _check_tamper()
         self.started_ids.append(test.id())
         super().startTest(test)
+
+    def stopTest(self, test):
+        _check_tamper()
+        super().stopTest(test)
 
     def addSuccess(self, test):
         self.succeeded_ids.append(test.id())
@@ -497,22 +581,14 @@ class _TrackedResult(unittest.TextTestResult):
 
 
 suite = unittest.defaultTestLoader.discover(start_dir=tests_dir, top_level_dir=tests_dir)
+# Detect wrap-and-restore hooks installed during module import BEFORE runner.run executes
+_check_tamper()
 runner = unittest.TextTestRunner(verbosity=2, resultclass=_TrackedResult)
-res = runner.run(suite)
-
-# Detect monkey-patching of unittest internals
-assertion_tampered = False
-for name, orig in _orig_tc.items():
-    if getattr(unittest.TestCase, name, None) is not orig:
-        assertion_tampered = True
-for name, orig in _orig_tr.items():
-    if getattr(unittest.TestResult, name, None) is not orig:
-        assertion_tampered = True
-if unittest.TestSuite.run is not _orig_suite_run:
-    assertion_tampered = True
-for name, orig in _orig_loader.items():
-    if getattr(unittest.TestLoader, name, None) is not orig:
-        assertion_tampered = True
+if assertion_tampered:
+    res = _TrackedResult(sys.stderr, True, 2)
+else:
+    res = _orig_runner_run(runner, suite)
+    _check_tamper()
 
 # Secondary boundary check: verify no loaded module came from candidate dir in process_boundary mode
 if mode == "process_boundary":
@@ -685,8 +761,11 @@ def verify_receipt_integrity(
 
 
 def _is_safe_rel_path(root: Path, rel: str) -> Path | None:
-    """Return resolved destination inside root, or None if rel is absolute or escapes root."""
+    """Return resolved destination inside root, or None if rel is absolute, uses '..', or escapes root."""
     if not rel or "\x00" in rel:
+        return None
+    raw_parts = rel.replace("\\", "/").split("/")
+    if any(part == ".." for part in raw_parts):
         return None
     p = Path(rel)
     if p.is_absolute() or p.anchor:
@@ -738,7 +817,10 @@ _PYTHON_EXTS_CASEFOLD: frozenset[str] = frozenset({".py", ".pyc", ".pyo", ".so",
 
 
 def _normalize_rel_path(rel: str) -> str:
-    norm = rel.replace("\\", "/")
+    raw = rel.replace("\\", "/")
+    norm = posixpath.normpath(raw)
+    if norm == ".":
+        return ""
     while norm.startswith("./"):
         norm = norm[2:]
     return norm
@@ -851,7 +933,7 @@ def _minimal_subprocess_env() -> dict[str, str]:
 
 
 def _is_under_tests_dir(rel: str) -> bool:
-    norm = rel.replace("\\", "/").lstrip("./")
+    norm = _normalize_rel_path(rel)
     parts = [p.casefold() for p in norm.split("/") if p]
     return bool(parts) and parts[0] == "tests"
 
@@ -926,9 +1008,11 @@ class LiveProofVerifier:
             baseline_test_hash = _hash_manifest(baseline_manifest)
             explicit_cf = {_normalize_rel_path(p).casefold() for p in protected_test_paths}
 
+            root_resolved = root.resolve()
             # Validate ALL candidate patch paths statically before writing any file
             for rel in patch_files:
-                if _is_safe_rel_path(root, rel) is None:
+                dest = _is_safe_rel_path(root, rel)
+                if dest is None:
                     duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
                     return self._sign(
                         task_id=task_id,
@@ -944,7 +1028,8 @@ class LiveProofVerifier:
                         verification_mode=mode,
                         sandbox_backend="none",
                     )
-                if _is_protected_rel_path(rel, explicit_cf):
+                canon_rel = dest.relative_to(root_resolved).as_posix()
+                if _is_protected_rel_path(canon_rel, explicit_cf):
                     duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
                     return self._sign(
                         task_id=task_id,
@@ -960,7 +1045,7 @@ class LiveProofVerifier:
                         verification_mode=mode,
                         sandbox_backend="none",
                     )
-                shadow_err = _is_shadowing_patch_path(rel)
+                shadow_err = _is_shadowing_patch_path(canon_rel)
                 if shadow_err is not None:
                     duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
                     return self._sign(
@@ -1032,16 +1117,29 @@ class LiveProofVerifier:
             if mode == "process_boundary":
                 tests_ro_dir.mkdir(exist_ok=True)
                 for rel, content in base_files.items():
-                    if _is_under_tests_dir(rel):
-                        rel_norm = rel.replace("\\", "/").lstrip("./")
+                    rel_norm = _normalize_rel_path(rel)
+                    if _is_under_tests_dir(rel_norm):
                         sub_rel = rel_norm.split("/", 1)[1] if "/" in rel_norm else rel_norm
                         t_dest = _is_safe_rel_path(tests_ro_dir, sub_rel)
                         if t_dest is not None:
                             t_dest.parent.mkdir(parents=True, exist_ok=True)
                             t_dest.write_text(content, encoding="utf-8", newline="\n")
-                work_tests = root / "tests"
-                if work_tests.exists():
-                    shutil.rmtree(work_tests)
+                    elif "/" not in rel_norm and rel_norm.casefold() == "conftest.py":
+                        t_dest = _is_safe_rel_path(tests_ro_dir, rel_norm)
+                        if t_dest is not None and not t_dest.exists():
+                            t_dest.parent.mkdir(parents=True, exist_ok=True)
+                            t_dest.write_text(content, encoding="utf-8", newline="\n")
+                tests_ro_top_cf = {child.name.casefold() for child in tests_ro_dir.iterdir()}
+                for child in list(root.iterdir()):
+                    cf_name = child.name.casefold()
+                    if cf_name == "tests" or (
+                        cf_name in _FROZEN_FILENAMES_CASEFOLD
+                        and (cf_name == "conftest.py" or cf_name in tests_ro_top_cf)
+                    ):
+                        if child.is_dir() and not child.is_symlink():
+                            shutil.rmtree(child)
+                        else:
+                            child.unlink()
                 mounted_tests_ro = tests_ro_dir
                 sandbox_tests_arg = "/tests_ro"
 

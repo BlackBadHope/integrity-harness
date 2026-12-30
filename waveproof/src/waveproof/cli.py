@@ -95,6 +95,25 @@ def _write_jsonrpc(payload: dict) -> None:
     sys.stdout.flush()
 
 
+class _ScopedBudgetGuard(BudgetGuard):
+    """Per-call budget cap that atomically reserves every spend against a shared parent session budget."""
+
+    def __init__(self, max_cost_usd: float, parent: BudgetGuard) -> None:
+        super().__init__(max_cost_usd=max_cost_usd)
+        self._parent = parent
+
+    def reserve(self, estimated_usd: float) -> None:
+        if not math.isfinite(estimated_usd) or estimated_usd < 0:
+            raise ValueError("estimated_usd must be a finite non-negative number")
+        with self._lock:
+            if self.spent_usd + estimated_usd > self.max_cost_usd + 1e-12:
+                raise BudgetExceededError(
+                    f"Projected spend ${self.spent_usd + estimated_usd:.4f} exceeds hard cap ${self.max_cost_usd:.4f}"
+                )
+            self._parent.reserve(estimated_usd)
+            self.spent_usd += estimated_usd
+
+
 def _resolve_server_max_cost_usd(explicit: float | None = None) -> float:
     if explicit is not None:
         val = float(explicit)
@@ -137,7 +156,11 @@ def _handle_mcp_tool_call(
             else server_cap
         )
         effective_cap = min(client_max_cost, server_cap, remaining_server)
-        call_budget = BudgetGuard(max_cost_usd=effective_cap)
+        call_budget: BudgetGuard = (
+            _ScopedBudgetGuard(max_cost_usd=effective_cap, parent=server_budget)
+            if server_budget is not None
+            else BudgetGuard(max_cost_usd=effective_cap)
+        )
         prefix = CanonicalPrefix.from_text(prefix_text)
         reqs = [WaveRequest(role_id=str(r), prefix=prefix, suffix_prompt=f"ROLE={r}") for r in roles]
         results = run_stateless_wave(
@@ -147,8 +170,6 @@ def _handle_mcp_tool_call(
             max_workers=len(reqs),
             replay_fn=replay_worker,
         )
-        if server_budget is not None and call_budget.spent_usd > 0:
-            server_budget.reserve(call_budget.spent_usd)
         return {
             "prefix_sha256": prefix.prefix_sha256,
             "worker_count": len(results),
@@ -247,13 +268,38 @@ def _serve_mcp_stdio(
         elif method == "tools/list":
             _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _mcp_tools_for_sandbox(effective_sandbox)}})
         elif method == "tools/call":
-            params = req.get("params") or {}
-            tool_name = params.get("name", "")
-            tool_args = params.get("arguments") or {}
+            params = req.get("params")
+            if not isinstance(params, dict):
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'params' must be a JSON object"},
+                })
+                continue
+            tool_name = params.get("name")
+            if not isinstance(tool_name, str) or not tool_name:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'name' must be a non-empty string"},
+                })
+                continue
+            raw_args = params.get("arguments")
+            if raw_args is None:
+                tool_args: dict = {}
+            elif isinstance(raw_args, dict):
+                tool_args = dict(raw_args)
+            else:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'arguments' must be a JSON object"},
+                })
+                continue
             try:
                 out = _handle_mcp_tool_call(
-                    str(tool_name),
-                    dict(tool_args),
+                    tool_name,
+                    tool_args,
                     server_max_cost_usd=cap,
                     server_budget=session_budget,
                     sandbox=effective_sandbox,
