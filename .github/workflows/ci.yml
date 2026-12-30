@@ -28,6 +28,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Install Linux OS sandbox (bubblewrap)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+
       - name: Fail-closed OPSEC scan
         run: python ops/clean_room_export.py . --allow-root-git
 
@@ -35,12 +41,45 @@ jobs:
         working-directory: waveproof
         run: python -m pip install --no-deps -e .
 
-      - name: Run unit tests
+      - name: Verify OS sandbox backend availability on Linux
+        if: runner.os == 'Linux'
+        run: |
+          python - << 'EOF'
+          import pathlib, subprocess, sys, tempfile
+          from waveproof.live_proof import _build_bwrap_cmd, _build_unshare_cmd, detect_sandbox_backend
+          b = detect_sandbox_backend()
+          print("sandbox_backend=", b)
+          if b is None:
+              with tempfile.TemporaryDirectory() as d:
+                  base = pathlib.Path(d)
+                  w, e, n = base / "w", base / "e", base / "n"
+                  w.mkdir(); e.mkdir(); n.mkdir()
+                  for name, cmd in (
+                      ("bwrap", _build_bwrap_cmd(w, e, [sys.executable, "-I", "-c", "print('OK')"])),
+                      ("unshare", _build_unshare_cmd(n, w, [sys.executable, "-I", "-c", "print('OK')"])),
+                  ):
+                      p = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                      print(name, "rc=", p.returncode, "out=", repr(p.stdout), "err=", repr(p.stderr))
+              raise SystemExit(1)
+          EOF
+
+      - name: Run unit and adversarial attack tests
         working-directory: waveproof
         run: python -m unittest discover -s tests -v
 
-      - name: Execute zero-cost --replay LIVE_PROOF smoke
-        run: waveproof --replay --k 10 --export-receipt drift_receipt_ci.json
+      - name: Execute zero-cost --replay LIVE_PROOF smoke (Linux sandbox PASS)
+        if: runner.os == 'Linux'
+        run: |
+          waveproof --replay --k 10 --export-receipt drift_receipt_ci.json
+          python -c "import json; d = json.load(open('drift_receipt_ci.json')); assert len(d['receipts']) == 3 and all(r['verdict'] == 'PASS' and r['passed'] for r in d['receipts']), d"
+
+      - name: Execute zero-cost --replay fail-closed smoke (Windows UNVERIFIED)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          waveproof --replay --k 10 --export-receipt drift_receipt_ci.json
+          if ($LASTEXITCODE -eq 0) { throw "Expected non-zero exit without OS sandbox on Windows" }
+          python -c "import json; d = json.load(open('drift_receipt_ci.json')); assert len(d['receipts']) == 3 and all(r['verdict'] == 'UNVERIFIED' and not r['passed'] for r in d['receipts']), d"
 
       - name: Upload drift_receipt.v1 artifact
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'

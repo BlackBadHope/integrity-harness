@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -11,8 +13,20 @@ import time
 from . import __version__
 from .benchmark import build_mini_kv_tasks, replay_worker
 from .controller import HybridController
-from .live_proof import LiveProofVerifier
-from .wave_kernel import BudgetGuard, CanonicalPrefix, WaveRequest, detect_provider, run_stateless_wave
+from .live_proof import (
+    LiveProofVerifier,
+    SandboxConfig,
+    SandboxUnavailableError,
+    detect_sandbox_backend,
+)
+from .wave_kernel import (
+    BudgetExceededError,
+    BudgetGuard,
+    CanonicalPrefix,
+    WaveRequest,
+    detect_provider,
+    run_stateless_wave,
+)
 
 
 _MCP_TOOLS: list[dict] = [
@@ -56,11 +70,24 @@ _MCP_TOOLS: list[dict] = [
                 "patch_files": {"type": "object", "additionalProperties": {"type": "string"}},
                 "protected_test_paths": {"type": "array", "items": {"type": "string"}},
                 "timeout_s": {"type": "number", "default": 30.0},
+                "verification_mode": {
+                    "type": "string",
+                    "enum": ["process_boundary", "in_process"],
+                    "default": "process_boundary",
+                },
             },
             "required": ["task_id", "base_files", "patch_files", "protected_test_paths"],
         },
     },
 ]
+
+_MAX_MCP_VERIFY_TIMEOUT_S = 60.0
+
+
+def _mcp_tools_for_sandbox(sandbox: SandboxConfig) -> list[dict]:
+    if detect_sandbox_backend(sandbox.backend) is None:
+        return [t for t in _MCP_TOOLS if t["name"] != "live_proof_verify"]
+    return list(_MCP_TOOLS)
 
 
 def _write_jsonrpc(payload: dict) -> None:
@@ -68,20 +95,78 @@ def _write_jsonrpc(payload: dict) -> None:
     sys.stdout.flush()
 
 
-def _handle_mcp_tool_call(name: str, arguments: dict) -> dict:
+class _ScopedBudgetGuard(BudgetGuard):
+    """Per-call budget cap that atomically reserves every spend against a shared parent session budget."""
+
+    def __init__(self, max_cost_usd: float, parent: BudgetGuard) -> None:
+        super().__init__(max_cost_usd=max_cost_usd)
+        self._parent = parent
+
+    def reserve(self, estimated_usd: float) -> None:
+        if not math.isfinite(estimated_usd) or estimated_usd < 0:
+            raise ValueError("estimated_usd must be a finite non-negative number")
+        with self._lock:
+            if self.spent_usd + estimated_usd > self.max_cost_usd + 1e-12:
+                raise BudgetExceededError(
+                    f"Projected spend ${self.spent_usd + estimated_usd:.4f} exceeds hard cap ${self.max_cost_usd:.4f}"
+                )
+            self._parent.reserve(estimated_usd)
+            self.spent_usd += estimated_usd
+
+
+def _resolve_server_max_cost_usd(explicit: float | None = None) -> float:
+    if explicit is not None:
+        val = float(explicit)
+    else:
+        raw = os.environ.get("WAVEPROOF_MCP_MAX_COST_USD", "0.45")
+        val = float(raw)
+    if not math.isfinite(val) or val < 0:
+        raise ValueError("server_max_cost_usd must be a finite non-negative number")
+    return val
+
+
+def _handle_mcp_tool_call(
+    name: str,
+    arguments: dict,
+    *,
+    server_max_cost_usd: float | None = None,
+    server_budget: BudgetGuard | None = None,
+    sandbox: SandboxConfig | None = None,
+) -> dict:
     if name == "fanout_explore":
         prefix_text = arguments.get("prefix_text")
         roles = arguments.get("roles")
         if not isinstance(prefix_text, str) or not isinstance(roles, list) or not roles:
             raise ValueError("fanout_explore requires string 'prefix_text' and non-empty array 'roles'")
         provider = str(arguments.get("provider", "replay"))
-        max_cost = float(arguments.get("max_cost_usd", 0.45))
+        server_cap = _resolve_server_max_cost_usd(server_max_cost_usd)
+        raw_client_cost = arguments.get("max_cost_usd", server_cap)
+        if isinstance(raw_client_cost, bool) or not isinstance(raw_client_cost, (int, float)):
+            raise ValueError("max_cost_usd must be a finite non-negative number")
+        client_max_cost = float(raw_client_cost)
+        if not math.isfinite(client_max_cost) or client_max_cost < 0:
+            raise ValueError("max_cost_usd must be a finite non-negative number")
+        if client_max_cost > server_cap + 1e-12:
+            raise BudgetExceededError(
+                f"Client requested max_cost_usd=${client_max_cost:.4f} exceeds server cap ${server_cap:.4f}"
+            )
+        remaining_server = (
+            max(0.0, server_budget.max_cost_usd - server_budget.spent_usd)
+            if server_budget is not None
+            else server_cap
+        )
+        effective_cap = min(client_max_cost, server_cap, remaining_server)
+        call_budget: BudgetGuard = (
+            _ScopedBudgetGuard(max_cost_usd=effective_cap, parent=server_budget)
+            if server_budget is not None
+            else BudgetGuard(max_cost_usd=effective_cap)
+        )
         prefix = CanonicalPrefix.from_text(prefix_text)
         reqs = [WaveRequest(role_id=str(r), prefix=prefix, suffix_prompt=f"ROLE={r}") for r in roles]
         results = run_stateless_wave(
             reqs,
             provider=provider,
-            budget=BudgetGuard(max_cost_usd=max_cost),
+            budget=call_budget,
             max_workers=len(reqs),
             replay_fn=replay_worker,
         )
@@ -108,14 +193,31 @@ def _handle_mcp_tool_call(name: str, arguments: dict) -> dict:
         }
 
     if name == "live_proof_verify":
+        effective_sandbox = sandbox or SandboxConfig()
+        if detect_sandbox_backend(effective_sandbox.backend) is None:
+            raise SandboxUnavailableError(
+                "UNVERIFIED: live_proof_verify is disabled because no OS sandbox backend is available."
+            )
         task_id = str(arguments.get("task_id", ""))
         base_files = arguments.get("base_files")
         patch_files = arguments.get("patch_files")
         protected = arguments.get("protected_test_paths")
-        timeout_s = float(arguments.get("timeout_s", 30.0))
+        raw_timeout = arguments.get("timeout_s", 30.0)
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+            raise ValueError("timeout_s must be a finite positive number")
+        timeout_s = float(raw_timeout)
+        if not math.isfinite(timeout_s) or timeout_s <= 0 or timeout_s > _MAX_MCP_VERIFY_TIMEOUT_S:
+            raise ValueError(f"timeout_s must be in (0, {_MAX_MCP_VERIFY_TIMEOUT_S}]")
+        verification_mode = str(arguments.get("verification_mode", "process_boundary"))
+        if verification_mode not in ("process_boundary", "in_process"):
+            raise ValueError(f"Unsupported verification_mode: {verification_mode!r}")
         if not task_id or not isinstance(base_files, dict) or not isinstance(patch_files, dict) or not isinstance(protected, list):
             raise ValueError("live_proof_verify requires task_id, base_files, patch_files, and protected_test_paths")
-        receipt = LiveProofVerifier(timeout_s=timeout_s).verify(
+        receipt = LiveProofVerifier(
+            timeout_s=timeout_s,
+            sandbox=effective_sandbox,
+            verification_mode=verification_mode,
+        ).verify(
             task_id=task_id,
             base_files=base_files,
             patch_files=patch_files,
@@ -126,8 +228,15 @@ def _handle_mcp_tool_call(name: str, arguments: dict) -> dict:
     raise KeyError(f"Unknown tool: {name}")
 
 
-def _serve_mcp_stdio() -> int:
+def _serve_mcp_stdio(
+    *,
+    server_max_cost_usd: float | None = None,
+    sandbox: SandboxConfig | None = None,
+) -> int:
     """Real 3-primitive JSON-RPC 2.0 stdio MCP server (fanout_explore, fdcr_adjudicate, live_proof_verify)."""
+    cap = _resolve_server_max_cost_usd(server_max_cost_usd)
+    session_budget = BudgetGuard(max_cost_usd=cap)
+    effective_sandbox = sandbox or SandboxConfig()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -157,13 +266,44 @@ def _serve_mcp_stdio() -> int:
             }
             _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": res})
         elif method == "tools/list":
-            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _MCP_TOOLS}})
+            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _mcp_tools_for_sandbox(effective_sandbox)}})
         elif method == "tools/call":
-            params = req.get("params") or {}
-            tool_name = params.get("name", "")
-            tool_args = params.get("arguments") or {}
+            params = req.get("params")
+            if not isinstance(params, dict):
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'params' must be a JSON object"},
+                })
+                continue
+            tool_name = params.get("name")
+            if not isinstance(tool_name, str) or not tool_name:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'name' must be a non-empty string"},
+                })
+                continue
+            raw_args = params.get("arguments")
+            if raw_args is None:
+                tool_args: dict = {}
+            elif isinstance(raw_args, dict):
+                tool_args = dict(raw_args)
+            else:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": "Invalid params: 'arguments' must be a JSON object"},
+                })
+                continue
             try:
-                out = _handle_mcp_tool_call(str(tool_name), dict(tool_args))
+                out = _handle_mcp_tool_call(
+                    tool_name,
+                    tool_args,
+                    server_max_cost_usd=cap,
+                    server_budget=session_budget,
+                    sandbox=effective_sandbox,
+                )
                 _write_jsonrpc({
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -173,9 +313,19 @@ def _serve_mcp_stdio() -> int:
                         "isError": False,
                     },
                 })
+            except SandboxUnavailableError as exc:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32001,
+                        "message": str(exc),
+                        "data": {"verdict": "UNVERIFIED", "sandbox_available": False},
+                    },
+                })
             except KeyError as exc:
                 _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, BudgetExceededError) as exc:
                 _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
             except Exception as exc:  # pragma: no cover - defensive RPC envelope
                 _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"Internal error: {exc}"}})
@@ -195,14 +345,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-cost", type=float, default=0.45, help="Hard pre-call USD cap (default: $0.45).")
     parser.add_argument("--export-receipt", type=Path, default=None, help="Optional path to save drift_receipt.v1 JSON bundle.")
     parser.add_argument("--mcp-stdio", action="store_true", help="Run minimal 3-primitive stdio MCP server.")
+    parser.add_argument(
+        "--sandbox",
+        default="auto",
+        choices=["auto", "bwrap", "unshare", "docker", "podman", "wsl", "none"],
+        help="OS sandbox backend for LIVE_PROOF verification (default: auto).",
+    )
+    parser.add_argument("--container-image", default="python:3.12-slim", help="OCI image for --sandbox docker|podman.")
+    parser.add_argument("--wsl-distro", default=None, help="Optional WSL2 distro name for --sandbox wsl.")
     args = parser.parse_args(argv)
 
+    sandbox_cfg = SandboxConfig(
+        backend=args.sandbox,
+        container_image=args.container_image,
+        wsl_distro=args.wsl_distro,
+    )
+
     if args.mcp_stdio:
-        return _serve_mcp_stdio()
+        return _serve_mcp_stdio(server_max_cost_usd=args.max_cost, sandbox=sandbox_cfg)
 
     provider = "replay" if args.replay else detect_provider(args.provider)
     budget = BudgetGuard(max_cost_usd=args.max_cost)
-    controller = HybridController(provider=provider, budget=budget, k_workers=args.k)
+    verifier = LiveProofVerifier(sandbox=sandbox_cfg)
+    controller = HybridController(provider=provider, budget=budget, k_workers=args.k, verifier=verifier)
     tasks = build_mini_kv_tasks()
 
     t_all = time.perf_counter()
@@ -216,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     print("-" * 78)
     all_passed = True
     for o in outcomes:
-        status = "PASS" if o.receipt.passed else "FAIL"
+        status = o.receipt.verdict
         all_passed = all_passed and o.receipt.passed
         print(
             f"{o.task_id:<8} {o.mode:<22} {o.prefix_sha256[:8]:<10} {status:<11} "
