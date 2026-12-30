@@ -392,6 +392,7 @@ def _collect_ast_test_ids(tests_dir: Path) -> list[str]:
 
 
 _SANDBOX_RUNNER_CODE = r"""
+import ctypes
 import importlib.abc
 import json
 import os
@@ -423,6 +424,23 @@ boundary_violated = False
 cand_real = os.path.realpath(root)
 
 if mode == "process_boundary":
+    if sys.platform.startswith("linux"):
+        _PR_SET_DUMPABLE = 4
+        try:
+            _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        except OSError:
+            _libc = ctypes.CDLL(None, use_errno=True)
+        _libc.prctl.argtypes = [
+            ctypes.c_int,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+        ]
+        _libc.prctl.restype = ctypes.c_int
+        if _libc.prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+            raise RuntimeError(f"prctl(PR_SET_DUMPABLE, 0) failed with errno={ctypes.get_errno()}")
+
     class _BoundaryImportGuard(importlib.abc.MetaPathFinder):
         def find_spec(self, fullname, path, target=None):
             global boundary_violated
@@ -445,25 +463,20 @@ else:
     sys.path.append(root)
 
 # Snapshot critical unittest hooks before importing candidate/test modules
+_tc_extra = (
+    "fail",
+    "run",
+    "skipTest",
+    "setUp",
+    "tearDown",
+    "subTest",
+    "_callTestMethod",
+)
 _orig_tc = {
     name: getattr(unittest.TestCase, name)
-    for name in (
-        "assertEqual",
-        "assertNotEqual",
-        "assertTrue",
-        "assertFalse",
-        "assertIs",
-        "assertIsNot",
-        "assertIsNone",
-        "assertIsNotNone",
-        "assertIn",
-        "assertNotIn",
-        "assertRaises",
-        "fail",
-        "run",
-        "_callTestMethod",
-    )
-    if hasattr(unittest.TestCase, name)
+    for name in dir(unittest.TestCase)
+    if (name.startswith("assert") or name in _tc_extra)
+    and callable(getattr(unittest.TestCase, name, None))
 }
 _orig_tr = {
     name: getattr(unittest.TestResult, name)
