@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -12,7 +14,14 @@ from . import __version__
 from .benchmark import build_mini_kv_tasks, replay_worker
 from .controller import HybridController
 from .live_proof import LiveProofVerifier
-from .wave_kernel import BudgetGuard, CanonicalPrefix, WaveRequest, detect_provider, run_stateless_wave
+from .wave_kernel import (
+    BudgetExceededError,
+    BudgetGuard,
+    CanonicalPrefix,
+    WaveRequest,
+    detect_provider,
+    run_stateless_wave,
+)
 
 
 _MCP_TOOLS: list[dict] = [
@@ -68,23 +77,59 @@ def _write_jsonrpc(payload: dict) -> None:
     sys.stdout.flush()
 
 
-def _handle_mcp_tool_call(name: str, arguments: dict) -> dict:
+def _resolve_server_max_cost_usd(explicit: float | None = None) -> float:
+    if explicit is not None:
+        val = float(explicit)
+    else:
+        raw = os.environ.get("WAVEPROOF_MCP_MAX_COST_USD", "0.45")
+        val = float(raw)
+    if not math.isfinite(val) or val < 0:
+        raise ValueError("server_max_cost_usd must be a finite non-negative number")
+    return val
+
+
+def _handle_mcp_tool_call(
+    name: str,
+    arguments: dict,
+    *,
+    server_max_cost_usd: float | None = None,
+    server_budget: BudgetGuard | None = None,
+) -> dict:
     if name == "fanout_explore":
         prefix_text = arguments.get("prefix_text")
         roles = arguments.get("roles")
         if not isinstance(prefix_text, str) or not isinstance(roles, list) or not roles:
             raise ValueError("fanout_explore requires string 'prefix_text' and non-empty array 'roles'")
         provider = str(arguments.get("provider", "replay"))
-        max_cost = float(arguments.get("max_cost_usd", 0.45))
+        server_cap = _resolve_server_max_cost_usd(server_max_cost_usd)
+        raw_client_cost = arguments.get("max_cost_usd", server_cap)
+        if isinstance(raw_client_cost, bool) or not isinstance(raw_client_cost, (int, float)):
+            raise ValueError("max_cost_usd must be a finite non-negative number")
+        client_max_cost = float(raw_client_cost)
+        if not math.isfinite(client_max_cost) or client_max_cost < 0:
+            raise ValueError("max_cost_usd must be a finite non-negative number")
+        if client_max_cost > server_cap + 1e-12:
+            raise BudgetExceededError(
+                f"Client requested max_cost_usd=${client_max_cost:.4f} exceeds server cap ${server_cap:.4f}"
+            )
+        remaining_server = (
+            max(0.0, server_budget.max_cost_usd - server_budget.spent_usd)
+            if server_budget is not None
+            else server_cap
+        )
+        effective_cap = min(client_max_cost, server_cap, remaining_server)
+        call_budget = BudgetGuard(max_cost_usd=effective_cap)
         prefix = CanonicalPrefix.from_text(prefix_text)
         reqs = [WaveRequest(role_id=str(r), prefix=prefix, suffix_prompt=f"ROLE={r}") for r in roles]
         results = run_stateless_wave(
             reqs,
             provider=provider,
-            budget=BudgetGuard(max_cost_usd=max_cost),
+            budget=call_budget,
             max_workers=len(reqs),
             replay_fn=replay_worker,
         )
+        if server_budget is not None and call_budget.spent_usd > 0:
+            server_budget.reserve(call_budget.spent_usd)
         return {
             "prefix_sha256": prefix.prefix_sha256,
             "worker_count": len(results),
@@ -126,8 +171,10 @@ def _handle_mcp_tool_call(name: str, arguments: dict) -> dict:
     raise KeyError(f"Unknown tool: {name}")
 
 
-def _serve_mcp_stdio() -> int:
+def _serve_mcp_stdio(*, server_max_cost_usd: float | None = None) -> int:
     """Real 3-primitive JSON-RPC 2.0 stdio MCP server (fanout_explore, fdcr_adjudicate, live_proof_verify)."""
+    cap = _resolve_server_max_cost_usd(server_max_cost_usd)
+    session_budget = BudgetGuard(max_cost_usd=cap)
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -163,7 +210,12 @@ def _serve_mcp_stdio() -> int:
             tool_name = params.get("name", "")
             tool_args = params.get("arguments") or {}
             try:
-                out = _handle_mcp_tool_call(str(tool_name), dict(tool_args))
+                out = _handle_mcp_tool_call(
+                    str(tool_name),
+                    dict(tool_args),
+                    server_max_cost_usd=cap,
+                    server_budget=session_budget,
+                )
                 _write_jsonrpc({
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -175,7 +227,7 @@ def _serve_mcp_stdio() -> int:
                 })
             except KeyError as exc:
                 _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, BudgetExceededError) as exc:
                 _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(exc)}})
             except Exception as exc:  # pragma: no cover - defensive RPC envelope
                 _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": f"Internal error: {exc}"}})
@@ -198,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.mcp_stdio:
-        return _serve_mcp_stdio()
+        return _serve_mcp_stdio(server_max_cost_usd=args.max_cost)
 
     provider = "replay" if args.replay else detect_provider(args.provider)
     budget = BudgetGuard(max_cost_usd=args.max_cost)

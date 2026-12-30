@@ -2,7 +2,15 @@
 
 __version__ = "1.0.2"
 
-from .wave_kernel import CanonicalPrefix, BudgetGuard, WaveRequest, WaveResult, run_stateless_wave
+from .wave_kernel import (
+    MODEL_PRICING_USD_PER_M,
+    BudgetGuard,
+    CanonicalPrefix,
+    ProviderError,
+    WaveRequest,
+    WaveResult,
+    run_stateless_wave,
+)
 from .controller import HybridController, TaskSpec, ControllerOutcome
 from .live_proof import (
     LiveProofVerifier,
