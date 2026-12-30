@@ -582,40 +582,94 @@ class ProofReceipt:
     verdict: str = "FAIL"
     verification_mode: str = "in_process"
     sandbox_backend: str = "none"
+    attestation_status: str = "unattested"
+    integrity_algorithm: str = "sha256-checksum"
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
+_REQUIRED_RECEIPT_FIELDS = (
+    "schema_version",
+    "task_id",
+    "verdict",
+    "passed",
+    "exit_code",
+    "duration_ms",
+    "test_suite_sha256",
+    "patch_sha256",
+    "tampering_detected",
+    "utc_timestamp",
+    "stdout_tail",
+    "verification_mode",
+    "sandbox_backend",
+    "attestation_status",
+    "integrity_algorithm",
+)
+
+
 def _canonical_receipt_payload(receipt: Mapping[str, object]) -> dict[str, object]:
-    return {
-        "schema_version": receipt["schema_version"],
-        "task_id": receipt["task_id"],
-        "verdict": receipt.get("verdict", "PASS" if receipt.get("passed") else "FAIL"),
-        "passed": receipt["passed"],
-        "exit_code": receipt["exit_code"],
-        "duration_ms": receipt["duration_ms"],
-        "test_suite_sha256": receipt["test_suite_sha256"],
-        "patch_sha256": receipt["patch_sha256"],
-        "tampering_detected": receipt["tampering_detected"],
-        "utc_timestamp": receipt["utc_timestamp"],
-        "stdout_tail": receipt["stdout_tail"],
-        "verification_mode": receipt.get("verification_mode", "in_process"),
-        "sandbox_backend": receipt.get("sandbox_backend", "none"),
-    }
+    return {field: receipt[field] for field in _REQUIRED_RECEIPT_FIELDS}
 
 
-def verify_receipt_integrity(receipt: Mapping[str, object], hmac_key: str | None = None) -> bool:
-    """Verify receipt_sha256 (or HMAC-SHA256 when hmac_key is provided) over all receipt fields."""
+def _normalize_hmac_key(hmac_key: str | None) -> str | None:
+    if hmac_key is None or not isinstance(hmac_key, str) or not hmac_key.strip():
+        return None
+    return hmac_key
+
+
+def verify_receipt_checksum(receipt: Mapping[str, object]) -> bool:
+    """Verify a keyless SHA-256 checksum receipt (explicitly unattested, NOT cryptographic attestation)."""
+    if not isinstance(receipt, Mapping):
+        return False
     expected = receipt.get("receipt_sha256")
     if not isinstance(expected, str) or not expected:
         return False
-    blob = json.dumps(_canonical_receipt_payload(receipt), sort_keys=True).encode("utf-8")
-    if hmac_key:
-        actual = hmac.new(hmac_key.encode("utf-8"), blob, hashlib.sha256).hexdigest()
-    else:
-        actual = hashlib.sha256(blob).hexdigest()
+    if receipt.get("attestation_status") != "unattested":
+        return False
+    if receipt.get("integrity_algorithm") != "sha256-checksum":
+        return False
+    try:
+        blob = json.dumps(_canonical_receipt_payload(receipt), sort_keys=True).encode("utf-8")
+    except (KeyError, TypeError, ValueError):
+        return False
+    actual = hashlib.sha256(blob).hexdigest()
     return hmac.compare_digest(actual, expected)
+
+
+def verify_receipt_attestation(receipt: Mapping[str, object], hmac_key: str) -> bool:
+    """Verify cryptographic HMAC-SHA256 attestation over all receipt fields. Requires a non-empty key."""
+    key = _normalize_hmac_key(hmac_key)
+    if key is None or not isinstance(receipt, Mapping):
+        return False
+    expected = receipt.get("receipt_sha256")
+    if not isinstance(expected, str) or not expected:
+        return False
+    if receipt.get("attestation_status") != "attested":
+        return False
+    if receipt.get("integrity_algorithm") != "hmac-sha256":
+        return False
+    try:
+        blob = json.dumps(_canonical_receipt_payload(receipt), sort_keys=True).encode("utf-8")
+    except (KeyError, TypeError, ValueError):
+        return False
+    actual = hmac.new(key.encode("utf-8"), blob, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(actual, expected)
+
+
+def verify_receipt_integrity(
+    receipt: Mapping[str, object],
+    hmac_key: str | None = None,
+    *,
+    allow_unattested: bool = False,
+) -> bool:
+    """Verify attested HMAC-SHA256 receipt integrity (fail-closed without key unless allow_unattested=True)."""
+    key = _normalize_hmac_key(hmac_key)
+    if key is not None:
+        return verify_receipt_attestation(receipt, key)
+    if allow_unattested:
+        return verify_receipt_checksum(receipt)
+    return False
 
 
 def _is_safe_rel_path(root: Path, rel: str) -> Path | None:
@@ -1257,6 +1311,15 @@ class LiveProofVerifier:
         sandbox_backend: str,
     ) -> ProofReceipt:
         rounded_ms = round(duration_ms, 2)
+        raw_key = self.hmac_key if self.hmac_key is not None else os.environ.get("WAVEPROOF_RECEIPT_HMAC_KEY")
+        hmac_key = _normalize_hmac_key(raw_key)
+        if hmac_key is not None:
+            attestation_status = "attested"
+            integrity_algorithm = "hmac-sha256"
+        else:
+            attestation_status = "unattested"
+            integrity_algorithm = "sha256-checksum"
+
         payload = {
             "schema_version": "drift_receipt.v1",
             "task_id": task_id,
@@ -1271,10 +1334,11 @@ class LiveProofVerifier:
             "stdout_tail": stdout_tail,
             "verification_mode": verification_mode,
             "sandbox_backend": sandbox_backend,
+            "attestation_status": attestation_status,
+            "integrity_algorithm": integrity_algorithm,
         }
         blob = json.dumps(payload, sort_keys=True).encode("utf-8")
-        hmac_key = self.hmac_key if self.hmac_key is not None else os.environ.get("WAVEPROOF_RECEIPT_HMAC_KEY")
-        if hmac_key:
+        if hmac_key is not None:
             receipt_sha256 = hmac.new(hmac_key.encode("utf-8"), blob, hashlib.sha256).hexdigest()
         else:
             receipt_sha256 = hashlib.sha256(blob).hexdigest()
@@ -1293,4 +1357,6 @@ class LiveProofVerifier:
             verdict=verdict,
             verification_mode=verification_mode,
             sandbox_backend=sandbox_backend,
+            attestation_status=attestation_status,
+            integrity_algorithm=integrity_algorithm,
         )

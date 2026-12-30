@@ -10,6 +10,9 @@ from .live_proof import (
     SandboxConfig,
     SandboxUnavailableError,
     detect_sandbox_backend,
+    verify_receipt_attestation,
+    verify_receipt_checksum,
+    verify_receipt_integrity,
 )
 
 __all__ = [
@@ -27,4 +30,7 @@ __all__ = [
     "SandboxConfig",
     "SandboxUnavailableError",
     "detect_sandbox_backend",
+    "verify_receipt_attestation",
+    "verify_receipt_checksum",
+    "verify_receipt_integrity",
 ]

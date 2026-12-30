@@ -9,7 +9,12 @@ from unittest.mock import patch
 
 from waveproof.benchmark import build_mini_kv_tasks, replay_worker
 from waveproof.cli import _serve_mcp_stdio, main as cli_main
-from waveproof.live_proof import LiveProofVerifier, detect_sandbox_backend, verify_receipt_integrity
+from waveproof.live_proof import (
+    LiveProofVerifier,
+    detect_sandbox_backend,
+    verify_receipt_checksum,
+    verify_receipt_integrity,
+)
 from waveproof.wave_kernel import (
     BudgetExceededError,
     BudgetGuard,
@@ -168,20 +173,21 @@ class TestWaveproof(unittest.TestCase):
 
     def test_receipt_integrity_covers_stdout_tail_and_duration(self):
         task = build_mini_kv_tasks()[0]
-        receipt = LiveProofVerifier().verify(
+        key = "unit-test-hmac-key"
+        receipt = LiveProofVerifier(hmac_key=key).verify(
             task_id=task.task_id,
             base_files=task.base_files,
             patch_files=task.candidate_patch,
             protected_test_paths=task.protected_test_paths,
         )
         data = receipt.to_dict()
-        self.assertTrue(verify_receipt_integrity(data))
+        self.assertTrue(verify_receipt_integrity(data, hmac_key=key))
         tampered = dict(data)
         tampered["stdout_tail"] = "FORGED"
-        self.assertFalse(verify_receipt_integrity(tampered))
+        self.assertFalse(verify_receipt_integrity(tampered, hmac_key=key))
         tampered2 = dict(data)
         tampered2["duration_ms"] = 0.01
-        self.assertFalse(verify_receipt_integrity(tampered2))
+        self.assertFalse(verify_receipt_integrity(tampered2, hmac_key=key))
 
     def test_mcp_stdio_protocol_and_tools_call(self):
         messages = [
@@ -228,7 +234,7 @@ class TestWaveproof(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertTrue(all(r["passed"] for r in data["receipts"]))
             self.assertTrue(all(not r["tampering_detected"] for r in data["receipts"]))
-            self.assertTrue(all(verify_receipt_integrity(r) for r in data["receipts"]))
+            self.assertTrue(all(verify_receipt_checksum(r) for r in data["receipts"]))
 
 
 if __name__ == "__main__":
