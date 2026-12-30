@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from .controller import TaskSpec
 
 
@@ -229,6 +230,23 @@ def build_mini_kv_tasks() -> list[TaskSpec]:
     ]
 
 
+_TASK_TOKEN_RE = re.compile(r"\bTASK=([A-Za-z0-9_-]+)")
+
+
 def replay_worker(suffix_prompt: str) -> str:
-    """Deterministic $0.00 worker trace for --replay mode (LIVE_PROOF still runs real unittest)."""
-    return json.dumps({"status": "diagnosed", "prompt_head": suffix_prompt[:48], "confidence": 0.99})
+    """Deterministic $0.00 worker emitting JSON patch_files for built-in tasks (LIVE_PROOF runs real subprocesses)."""
+    m = _TASK_TOKEN_RE.search(suffix_prompt)
+    task_id = m.group(1) if m else ""
+    tasks_by_id = {t.task_id: t for t in build_mini_kv_tasks()}
+    task = tasks_by_id.get(task_id)
+    if task is None:
+        return json.dumps({"status": "diagnosed", "prompt_head": suffix_prompt[:48], "confidence": 0.99})
+    return json.dumps(
+        {
+            "status": "patched",
+            "task_id": task_id,
+            "prompt_head": suffix_prompt[:48],
+            "patch_files": dict(task.candidate_patch),
+        },
+        sort_keys=True,
+    )
