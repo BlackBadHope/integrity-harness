@@ -13,7 +13,12 @@ import time
 from . import __version__
 from .benchmark import build_mini_kv_tasks, replay_worker
 from .controller import HybridController
-from .live_proof import LiveProofVerifier
+from .live_proof import (
+    LiveProofVerifier,
+    SandboxConfig,
+    SandboxUnavailableError,
+    detect_sandbox_backend,
+)
 from .wave_kernel import (
     BudgetExceededError,
     BudgetGuard,
@@ -65,11 +70,24 @@ _MCP_TOOLS: list[dict] = [
                 "patch_files": {"type": "object", "additionalProperties": {"type": "string"}},
                 "protected_test_paths": {"type": "array", "items": {"type": "string"}},
                 "timeout_s": {"type": "number", "default": 30.0},
+                "verification_mode": {
+                    "type": "string",
+                    "enum": ["process_boundary", "in_process"],
+                    "default": "process_boundary",
+                },
             },
             "required": ["task_id", "base_files", "patch_files", "protected_test_paths"],
         },
     },
 ]
+
+_MAX_MCP_VERIFY_TIMEOUT_S = 60.0
+
+
+def _mcp_tools_for_sandbox(sandbox: SandboxConfig) -> list[dict]:
+    if detect_sandbox_backend(sandbox.backend) is None:
+        return [t for t in _MCP_TOOLS if t["name"] != "live_proof_verify"]
+    return list(_MCP_TOOLS)
 
 
 def _write_jsonrpc(payload: dict) -> None:
@@ -94,6 +112,7 @@ def _handle_mcp_tool_call(
     *,
     server_max_cost_usd: float | None = None,
     server_budget: BudgetGuard | None = None,
+    sandbox: SandboxConfig | None = None,
 ) -> dict:
     if name == "fanout_explore":
         prefix_text = arguments.get("prefix_text")
@@ -153,14 +172,31 @@ def _handle_mcp_tool_call(
         }
 
     if name == "live_proof_verify":
+        effective_sandbox = sandbox or SandboxConfig()
+        if detect_sandbox_backend(effective_sandbox.backend) is None:
+            raise SandboxUnavailableError(
+                "UNVERIFIED: live_proof_verify is disabled because no OS sandbox backend is available."
+            )
         task_id = str(arguments.get("task_id", ""))
         base_files = arguments.get("base_files")
         patch_files = arguments.get("patch_files")
         protected = arguments.get("protected_test_paths")
-        timeout_s = float(arguments.get("timeout_s", 30.0))
+        raw_timeout = arguments.get("timeout_s", 30.0)
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+            raise ValueError("timeout_s must be a finite positive number")
+        timeout_s = float(raw_timeout)
+        if not math.isfinite(timeout_s) or timeout_s <= 0 or timeout_s > _MAX_MCP_VERIFY_TIMEOUT_S:
+            raise ValueError(f"timeout_s must be in (0, {_MAX_MCP_VERIFY_TIMEOUT_S}]")
+        verification_mode = str(arguments.get("verification_mode", "process_boundary"))
+        if verification_mode not in ("process_boundary", "in_process"):
+            raise ValueError(f"Unsupported verification_mode: {verification_mode!r}")
         if not task_id or not isinstance(base_files, dict) or not isinstance(patch_files, dict) or not isinstance(protected, list):
             raise ValueError("live_proof_verify requires task_id, base_files, patch_files, and protected_test_paths")
-        receipt = LiveProofVerifier(timeout_s=timeout_s).verify(
+        receipt = LiveProofVerifier(
+            timeout_s=timeout_s,
+            sandbox=effective_sandbox,
+            verification_mode=verification_mode,
+        ).verify(
             task_id=task_id,
             base_files=base_files,
             patch_files=patch_files,
@@ -171,10 +207,15 @@ def _handle_mcp_tool_call(
     raise KeyError(f"Unknown tool: {name}")
 
 
-def _serve_mcp_stdio(*, server_max_cost_usd: float | None = None) -> int:
+def _serve_mcp_stdio(
+    *,
+    server_max_cost_usd: float | None = None,
+    sandbox: SandboxConfig | None = None,
+) -> int:
     """Real 3-primitive JSON-RPC 2.0 stdio MCP server (fanout_explore, fdcr_adjudicate, live_proof_verify)."""
     cap = _resolve_server_max_cost_usd(server_max_cost_usd)
     session_budget = BudgetGuard(max_cost_usd=cap)
+    effective_sandbox = sandbox or SandboxConfig()
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -204,7 +245,7 @@ def _serve_mcp_stdio(*, server_max_cost_usd: float | None = None) -> int:
             }
             _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": res})
         elif method == "tools/list":
-            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _MCP_TOOLS}})
+            _write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {"tools": _mcp_tools_for_sandbox(effective_sandbox)}})
         elif method == "tools/call":
             params = req.get("params") or {}
             tool_name = params.get("name", "")
@@ -215,6 +256,7 @@ def _serve_mcp_stdio(*, server_max_cost_usd: float | None = None) -> int:
                     dict(tool_args),
                     server_max_cost_usd=cap,
                     server_budget=session_budget,
+                    sandbox=effective_sandbox,
                 )
                 _write_jsonrpc({
                     "jsonrpc": "2.0",
@@ -223,6 +265,16 @@ def _serve_mcp_stdio(*, server_max_cost_usd: float | None = None) -> int:
                         "content": [{"type": "text", "text": json.dumps(out)}],
                         "structuredContent": out,
                         "isError": False,
+                    },
+                })
+            except SandboxUnavailableError as exc:
+                _write_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {
+                        "code": -32001,
+                        "message": str(exc),
+                        "data": {"verdict": "UNVERIFIED", "sandbox_available": False},
                     },
                 })
             except KeyError as exc:
