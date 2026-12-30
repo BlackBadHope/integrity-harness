@@ -4,7 +4,13 @@ __version__ = "1.0.2"
 
 from .wave_kernel import CanonicalPrefix, BudgetGuard, WaveRequest, WaveResult, run_stateless_wave
 from .controller import HybridController, TaskSpec, ControllerOutcome
-from .live_proof import LiveProofVerifier, ProofReceipt
+from .live_proof import (
+    LiveProofVerifier,
+    ProofReceipt,
+    SandboxConfig,
+    SandboxUnavailableError,
+    detect_sandbox_backend,
+)
 
 __all__ = [
     "__version__",
@@ -18,4 +24,7 @@ __all__ = [
     "ControllerOutcome",
     "LiveProofVerifier",
     "ProofReceipt",
+    "SandboxConfig",
+    "SandboxUnavailableError",
+    "detect_sandbox_backend",
 ]

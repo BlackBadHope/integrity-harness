@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from waveproof.benchmark import build_mini_kv_tasks, replay_worker
 from waveproof.cli import _serve_mcp_stdio, main as cli_main
-from waveproof.live_proof import LiveProofVerifier, verify_receipt_integrity
+from waveproof.live_proof import LiveProofVerifier, detect_sandbox_backend, verify_receipt_integrity
 from waveproof.wave_kernel import (
     BudgetExceededError,
     BudgetGuard,
@@ -143,7 +143,11 @@ class TestWaveproof(unittest.TestCase):
         }
         with patch.dict(os.environ, {"WAVEPROOF_TEST_CANARY": "TOP_SECRET_VALUE"}):
             receipt = LiveProofVerifier().verify("ENV-1", base, {}, ["tests/test_env.py"])
-        self.assertTrue(receipt.passed)
+        if detect_sandbox_backend() is None:
+            self.assertEqual(receipt.verdict, "UNVERIFIED")
+            self.assertFalse(receipt.passed)
+        else:
+            self.assertEqual(receipt.exit_code, 0)
         self.assertNotIn("TOP_SECRET_VALUE", receipt.stdout_tail)
 
     def test_live_proof_handles_timeout_as_failed_receipt(self):
@@ -156,8 +160,11 @@ class TestWaveproof(unittest.TestCase):
         }
         receipt = LiveProofVerifier(timeout_s=0.3).verify("HANG-1", base, {}, ["tests/test_hang.py"])
         self.assertFalse(receipt.passed)
-        self.assertEqual(receipt.exit_code, 124)
-        self.assertIn("TIMEOUT", receipt.stdout_tail)
+        if detect_sandbox_backend() is None:
+            self.assertEqual(receipt.verdict, "UNVERIFIED")
+        else:
+            self.assertEqual(receipt.exit_code, 124)
+            self.assertIn("TIMEOUT", receipt.stdout_tail)
 
     def test_receipt_integrity_covers_stdout_tail_and_duration(self):
         task = build_mini_kv_tasks()[0]
@@ -210,11 +217,16 @@ class TestWaveproof(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "receipt.json"
             rc = cli_main(["--replay", "--k", "10", "--export-receipt", str(out)])
-            self.assertEqual(rc, 0)
             data = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(data["schema_version"], "drift_receipt.v1")
             self.assertEqual(len(data["receipts"]), 3)
-            self.assertTrue(all(r["passed"] for r in data["receipts"]))
+            if detect_sandbox_backend() is None:
+                self.assertNotEqual(rc, 0)
+                self.assertTrue(all(r["verdict"] == "UNVERIFIED" for r in data["receipts"]))
+                self.assertTrue(all(not r["passed"] for r in data["receipts"]))
+            else:
+                self.assertEqual(rc, 0)
+                self.assertTrue(all(r["passed"] for r in data["receipts"]))
             self.assertTrue(all(not r["tampering_detected"] for r in data["receipts"]))
             self.assertTrue(all(verify_receipt_integrity(r) for r in data["receipts"]))
 
