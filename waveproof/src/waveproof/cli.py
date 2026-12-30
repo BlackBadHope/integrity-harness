@@ -216,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     print("-" * 78)
     all_passed = True
     for o in outcomes:
-        status = "PASS" if o.receipt.passed else "FAIL"
+        status = o.receipt.verdict
         all_passed = all_passed and o.receipt.passed
         print(
             f"{o.task_id:<8} {o.mode:<22} {o.prefix_sha256[:8]:<10} {status:<11} "

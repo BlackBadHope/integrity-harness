@@ -1,4 +1,4 @@
-"""Isolated LIVE_PROOF verifier with OS sandbox isolation, anti-tampering lock, and ProofReceipt integrity."""
+"""Isolated LIVE_PROOF verifier with OS sandbox isolation, process boundary enforcement, and ProofReceipt integrity."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,8 @@ set -eu
 NEWROOT="$1"
 WORK="$2"
 EXTRA_RO="$3"
-shift 3
+TESTS_RO="$4"
+shift 4
 mount --make-rprivate /
 mount -t tmpfs -o size=64m tmpfs "$NEWROOT"
 mkdir -p "$NEWROOT/work" "$NEWROOT/tmp" "$NEWROOT/var/tmp" "$NEWROOT/proc" "$NEWROOT/dev" "$NEWROOT/oldroot"
@@ -69,6 +71,11 @@ if [ -n "$EXTRA_RO" ] && [ -d "$EXTRA_RO" ]; then
     mount -o remount,ro,rbind "$NEWROOT$EXTRA_RO" 2>/dev/null || mount -o remount,ro,bind "$NEWROOT$EXTRA_RO" 2>/dev/null || true
 fi
 mount --bind "$WORK" "$NEWROOT/work"
+if [ -n "$TESTS_RO" ] && [ -d "$TESTS_RO" ]; then
+    mkdir -p "$NEWROOT/tests_ro"
+    mount --rbind "$TESTS_RO" "$NEWROOT/tests_ro"
+    mount -o remount,ro,rbind "$NEWROOT/tests_ro" 2>/dev/null || mount -o remount,ro,bind "$NEWROOT/tests_ro" 2>/dev/null || true
+fi
 mount -t proc proc "$NEWROOT/proc" 2>/dev/null || true
 for dev in null zero urandom random; do
     if [ -e "/dev/$dev" ]; then
@@ -96,7 +103,6 @@ def _extra_ro_prefix_for_python() -> str:
     top = parts[1]
     if top in ("usr", "lib", "lib64", "bin", "sbin", "etc", "opt"):
         return ""
-    # Bind only the executable's venv/installation ancestor (up to 3 levels) read-only.
     return str(exe.parent.parent)
 
 
@@ -104,7 +110,7 @@ def _build_bwrap_cmd(
     work_dir: Path,
     empty_dir: Path,
     inner_cmd: list[str],
-    extra_ro_binds: list[tuple[Path, str]] | None = None,
+    tests_ro_dir: Path | None = None,
 ) -> list[str]:
     cmd = [
         "bwrap",
@@ -130,8 +136,8 @@ def _build_bwrap_cmd(
         if os.path.isdir(host_path):
             cmd.extend(["--ro-bind", str(empty_dir), host_path])
     cmd.extend(["--bind", str(work_dir), "/work"])
-    for host_src, sandbox_dst in extra_ro_binds or []:
-        cmd.extend(["--ro-bind", str(host_src), sandbox_dst])
+    if tests_ro_dir is not None:
+        cmd.extend(["--ro-bind", str(tests_ro_dir), "/tests_ro"])
     cmd.extend(["--chdir", "/work", "--"])
     cmd.extend(inner_cmd)
     return cmd
@@ -141,6 +147,7 @@ def _build_unshare_cmd(
     newroot_dir: Path,
     work_dir: Path,
     inner_cmd: list[str],
+    tests_ro_dir: Path | None = None,
 ) -> list[str]:
     return [
         "unshare",
@@ -157,6 +164,7 @@ def _build_unshare_cmd(
         str(newroot_dir),
         str(work_dir),
         _extra_ro_prefix_for_python(),
+        str(tests_ro_dir) if tests_ro_dir is not None else "",
         *inner_cmd,
     ]
 
@@ -168,7 +176,15 @@ def _sandbox_drop_privs_kwargs(tmp_root: Path, work_dir: Path, *ro_dirs: Path) -
     nobody = 65534
     os.chmod(tmp_root, 0o755)
     for d in ro_dirs:
+        if d is None or not d.exists():
+            continue
         os.chmod(d, 0o755)
+        for dirpath, dirnames, filenames in os.walk(d):
+            os.chmod(dirpath, 0o755)
+            for name in filenames:
+                p = os.path.join(dirpath, name)
+                if not os.path.islink(p):
+                    os.chmod(p, 0o644)
     os.chown(work_dir, nobody, nobody)
     os.chmod(work_dir, 0o755)
     for dirpath, dirnames, filenames in os.walk(work_dir):
@@ -246,23 +262,220 @@ def detect_sandbox_backend(preferred: str = "auto") -> str | None:
     return result
 
 
-_ISOLATED_RUNNER_CODE = (
-    "import os, resource, sys, unittest; "
-    "root = sys.argv[1]; "
-    "cpu_s = int(sys.argv[2]); "
-    "mem_b = int(sys.argv[3]); "
-    "nproc = int(sys.argv[4]); "
-    "fsize_b = int(sys.argv[5]); "
-    "resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s)); "
-    "resource.setrlimit(resource.RLIMIT_AS, (mem_b, mem_b)); "
-    "resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_b, fsize_b)); "
-    "resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc)); "
-    "sys.path.append(root); "
-    "tests_dir = os.path.join(root, 'tests'); "
-    "suite = unittest.defaultTestLoader.discover(start_dir=tests_dir, top_level_dir=tests_dir); "
-    "res = unittest.TextTestRunner(verbosity=2).run(suite); "
-    "sys.exit(0 if res.wasSuccessful() else 1)"
+_SANDBOX_RUNNER_CODE = r"""
+import importlib.abc
+import json
+import os
+import resource
+import sys
+import unittest
+
+root = sys.argv[1]
+tests_dir = sys.argv[2]
+mode = sys.argv[3]
+cpu_s = int(sys.argv[4])
+mem_b = int(sys.argv[5])
+nproc = int(sys.argv[6])
+fsize_b = int(sys.argv[7])
+
+# Read per-run secret nonce from stdin (never placed in env/cmdline/disk)
+nonce = sys.stdin.readline().strip()
+try:
+    sys.stdin.close()
+except Exception:
+    pass
+
+resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
+resource.setrlimit(resource.RLIMIT_AS, (mem_b, mem_b))
+resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_b, fsize_b))
+resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
+
+boundary_violated = False
+cand_real = os.path.realpath(root)
+
+if mode == "process_boundary":
+    class _BoundaryImportGuard(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path, target=None):
+            global boundary_violated
+            search = path if path is not None else sys.path
+            for entry in list(search):
+                try:
+                    entry_real = os.path.realpath(entry)
+                except Exception:
+                    continue
+                if entry_real == cand_real or entry_real.startswith(cand_real + os.sep):
+                    boundary_violated = True
+                    raise ImportError(f"Process boundary violated: direct import of {fullname!r} from candidate dir")
+            return None
+
+    sys.meta_path.insert(0, _BoundaryImportGuard())
+    os.environ["WAVEPROOF_CANDIDATE_DIR"] = root
+    os.environ["WAVEPROOF_PYTHON"] = sys.executable
+    sys.path.insert(0, tests_dir)
+else:
+    sys.path.append(root)
+
+# Snapshot critical unittest hooks before importing candidate/test modules
+_orig_tc = {
+    name: getattr(unittest.TestCase, name)
+    for name in (
+        "assertEqual",
+        "assertNotEqual",
+        "assertTrue",
+        "assertFalse",
+        "assertIs",
+        "assertIsNot",
+        "assertIsNone",
+        "assertIsNotNone",
+        "assertIn",
+        "assertNotIn",
+        "assertRaises",
+        "run",
+        "_callTestMethod",
+    )
+    if hasattr(unittest.TestCase, name)
+}
+_orig_tr = {
+    name: getattr(unittest.TestResult, name)
+    for name in (
+        "startTest",
+        "stopTest",
+        "addSuccess",
+        "addFailure",
+        "addError",
+        "addSkip",
+        "addExpectedFailure",
+        "addUnexpectedSuccess",
+        "wasSuccessful",
+    )
+    if hasattr(unittest.TestResult, name)
+}
+_orig_suite_run = unittest.TestSuite.run
+
+
+class _TrackedResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.started_ids = []
+        self.succeeded_ids = []
+        self.failed_ids = []
+        self.error_ids = []
+        self.skipped_ids = []
+        self.expected_failure_ids = []
+        self.unexpected_success_ids = []
+        self.subtest_failure_ids = []
+
+    def startTest(self, test):
+        self.started_ids.append(test.id())
+        super().startTest(test)
+
+    def addSuccess(self, test):
+        self.succeeded_ids.append(test.id())
+        super().addSuccess(test)
+
+    def addFailure(self, test, err):
+        self.failed_ids.append(test.id())
+        super().addFailure(test, err)
+
+    def addError(self, test, err):
+        self.error_ids.append(test.id())
+        super().addError(test, err)
+
+    def addSkip(self, test, reason):
+        self.skipped_ids.append(test.id())
+        super().addSkip(test, reason)
+
+    def addExpectedFailure(self, test, err):
+        self.expected_failure_ids.append(test.id())
+        super().addExpectedFailure(test, err)
+
+    def addUnexpectedSuccess(self, test):
+        self.unexpected_success_ids.append(test.id())
+        super().addUnexpectedSuccess(test)
+
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            self.subtest_failure_ids.append(subtest.id())
+        super().addSubTest(test, subtest, err)
+
+
+suite = unittest.defaultTestLoader.discover(start_dir=tests_dir, top_level_dir=tests_dir)
+runner = unittest.TextTestRunner(verbosity=2, resultclass=_TrackedResult)
+res = runner.run(suite)
+
+# Detect monkey-patching of unittest internals
+assertion_tampered = False
+for name, orig in _orig_tc.items():
+    if getattr(unittest.TestCase, name, None) is not orig:
+        assertion_tampered = True
+for name, orig in _orig_tr.items():
+    if getattr(unittest.TestResult, name, None) is not orig:
+        assertion_tampered = True
+if unittest.TestSuite.run is not _orig_suite_run:
+    assertion_tampered = True
+
+# Secondary boundary check: verify no loaded module came from candidate dir in process_boundary mode
+if mode == "process_boundary":
+    for mod in list(sys.modules.values()):
+        mod_file = getattr(mod, "__file__", None)
+        if not mod_file:
+            continue
+        try:
+            mod_real = os.path.realpath(mod_file)
+        except Exception:
+            continue
+        if mod_real == cand_real or mod_real.startswith(cand_real + os.sep):
+            boundary_violated = True
+
+ok = (
+    not assertion_tampered
+    and not boundary_violated
+    and len(res.failed_ids) == 0
+    and len(res.error_ids) == 0
+    and len(res.skipped_ids) == 0
+    and len(res.expected_failure_ids) == 0
+    and len(res.unexpected_success_ids) == 0
+    and len(res.subtest_failure_ids) == 0
+    and len(res.succeeded_ids) > 0
+    and res.wasSuccessful()
 )
+
+report = {
+    "ok": ok,
+    "assertion_tampered": assertion_tampered,
+    "boundary_violated": boundary_violated,
+    "started_ids": res.started_ids,
+    "succeeded_ids": res.succeeded_ids,
+    "failed_ids": res.failed_ids,
+    "error_ids": res.error_ids,
+    "skipped_ids": res.skipped_ids,
+    "expected_failure_ids": res.expected_failure_ids,
+    "unexpected_success_ids": res.unexpected_success_ids,
+    "subtest_failure_ids": res.subtest_failure_ids,
+}
+sys.stdout.write("\n__WAVEPROOF_REPORT__" + nonce + " " + json.dumps(report, sort_keys=True) + "\n")
+sys.stdout.flush()
+sys.exit(0 if ok else 1)
+"""
+
+
+def _extract_signed_report(stdout: str, nonce: str) -> tuple[dict | None, str]:
+    """Extract the nonce-framed report from stdout and return (report_dict, cleaned_stdout)."""
+    marker = f"__WAVEPROOF_REPORT__{nonce} "
+    report: dict | None = None
+    cleaned_lines: list[str] = []
+    for line in stdout.splitlines():
+        if line.startswith(marker):
+            raw_json = line[len(marker):]
+            try:
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    report = parsed
+            except json.JSONDecodeError:
+                report = None
+        else:
+            cleaned_lines.append(line)
+    return report, "\n".join(cleaned_lines)
 
 
 @dataclass(frozen=True)
@@ -381,8 +594,14 @@ def _minimal_subprocess_env() -> dict[str, str]:
     return env
 
 
+def _is_under_tests_dir(rel: str) -> bool:
+    norm = rel.replace("\\", "/").lstrip("./")
+    parts = [p.casefold() for p in norm.split("/") if p]
+    return bool(parts) and parts[0] == "tests"
+
+
 class LiveProofVerifier:
-    """Materializes repo in an OS sandbox, enforces path/test integrity & rlimits, and verifies patches."""
+    """Materializes repo in an OS sandbox, enforces path/test integrity & process boundary, and verifies patches."""
 
     def __init__(
         self,
@@ -392,6 +611,8 @@ class LiveProofVerifier:
         verification_mode: str = "in_process",
         hmac_key: str | None = None,
     ) -> None:
+        if verification_mode not in ("in_process", "process_boundary"):
+            raise ValueError(f"Unsupported verification_mode: {verification_mode!r}")
         self.timeout_s = timeout_s
         self.sandbox = sandbox or SandboxConfig()
         self.verification_mode = verification_mode
@@ -407,6 +628,8 @@ class LiveProofVerifier:
         verification_mode: str | None = None,
     ) -> ProofReceipt:
         mode = verification_mode or self.verification_mode
+        if mode not in ("in_process", "process_boundary"):
+            raise ValueError(f"Unsupported verification_mode: {mode!r}")
         t0 = datetime.now(timezone.utc)
         start_ns = time.perf_counter_ns()
         patch_blob = json.dumps(dict(sorted(patch_files.items())), sort_keys=True).encode("utf-8")
@@ -420,6 +643,7 @@ class LiveProofVerifier:
             empty_dir.mkdir()
             newroot_dir = tmp_root / "newroot"
             newroot_dir.mkdir()
+            tests_ro_dir = tmp_root / "tests_ro"
 
             for rel, content in base_files.items():
                 dest = _is_safe_rel_path(root, rel)
@@ -514,32 +738,62 @@ class LiveProofVerifier:
                     sandbox_backend="none",
                 )
 
+            # In process_boundary mode, mount tests/ separately and read-only at /tests_ro
+            mounted_tests_ro: Path | None = None
+            sandbox_tests_arg = "/work/tests"
+            if mode == "process_boundary":
+                tests_ro_dir.mkdir(exist_ok=True)
+                for rel, content in base_files.items():
+                    if _is_under_tests_dir(rel):
+                        rel_norm = rel.replace("\\", "/").lstrip("./")
+                        sub_rel = rel_norm.split("/", 1)[1] if "/" in rel_norm else rel_norm
+                        t_dest = _is_safe_rel_path(tests_ro_dir, sub_rel)
+                        if t_dest is not None:
+                            t_dest.parent.mkdir(parents=True, exist_ok=True)
+                            t_dest.write_text(content, encoding="utf-8", newline="\n")
+                # Remove tests/ from writable candidate /work so candidate cannot confuse path layout
+                work_tests = root / "tests"
+                if work_tests.exists():
+                    shutil.rmtree(work_tests)
+                mounted_tests_ro = tests_ro_dir
+                sandbox_tests_arg = "/tests_ro"
+
             # Prepare sandbox-internal tmp/home dirs inside /work
             (root / ".tmp").mkdir(exist_ok=True)
             (root / ".home").mkdir(exist_ok=True)
-            drop_kw = _sandbox_drop_privs_kwargs(tmp_root, root, empty_dir, newroot_dir)
+            drop_kw = _sandbox_drop_privs_kwargs(
+                tmp_root,
+                root,
+                empty_dir,
+                newroot_dir,
+                *([] if mounted_tests_ro is None else [mounted_tests_ro]),
+            )
 
+            report_nonce = secrets.token_hex(32)
             inner_cmd = [
                 sys.executable,
                 "-I",
                 "-c",
-                _ISOLATED_RUNNER_CODE,
+                _SANDBOX_RUNNER_CODE,
                 "/work",
+                sandbox_tests_arg,
+                mode,
                 str(self.sandbox.cpu_limit_s),
                 str(self.sandbox.memory_limit_mb * 1024 * 1024),
                 str(self.sandbox.max_procs),
                 str(self.sandbox.max_fsize_mb * 1024 * 1024),
             ]
             if sandbox_backend == "bwrap":
-                cmd = _build_bwrap_cmd(root, empty_dir, inner_cmd)
+                cmd = _build_bwrap_cmd(root, empty_dir, inner_cmd, tests_ro_dir=mounted_tests_ro)
             else:
-                cmd = _build_unshare_cmd(newroot_dir, root, inner_cmd)
+                cmd = _build_unshare_cmd(newroot_dir, root, inner_cmd, tests_ro_dir=mounted_tests_ro)
 
             try:
                 proc = subprocess.run(
                     cmd,
                     cwd=root,
                     env=_minimal_subprocess_env(),
+                    input=report_nonce + "\n",
                     capture_output=True,
                     text=True,
                     timeout=self.timeout_s,
@@ -564,13 +818,63 @@ class LiveProofVerifier:
                 )
 
             duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
-            combined = (proc.stdout + "\n" + proc.stderr).strip()
+            report, cleaned_stdout = _extract_signed_report(proc.stdout, report_nonce)
+            combined = (cleaned_stdout + "\n" + proc.stderr).strip()
             tail = "\n".join(combined.splitlines()[-8:])
-            ok = proc.returncode == 0
+
+            if report is None:
+                return self._sign(
+                    task_id=task_id,
+                    verdict="FAIL",
+                    passed=False,
+                    exit_code=proc.returncode if proc.returncode != 0 else 96,
+                    duration_ms=duration_ms,
+                    test_suite_sha256=baseline_test_hash,
+                    patch_sha256=patch_sha256,
+                    tampering_detected=False,
+                    utc_timestamp=t0.isoformat(),
+                    stdout_tail=tail or "FAIL: runner exited without emitting a valid completion report.",
+                    verification_mode=mode,
+                    sandbox_backend=sandbox_backend,
+                )
+
+            if report.get("assertion_tampered") or report.get("boundary_violated"):
+                reason = (
+                    "REJECTED: process boundary violated (test imported candidate code directly)."
+                    if report.get("boundary_violated")
+                    else "REJECTED: unittest assertion/runner monkey-patching detected."
+                )
+                return self._sign(
+                    task_id=task_id,
+                    verdict="FAIL",
+                    passed=False,
+                    exit_code=99,
+                    duration_ms=duration_ms,
+                    test_suite_sha256=baseline_test_hash,
+                    patch_sha256=patch_sha256,
+                    tampering_detected=True,
+                    utc_timestamp=t0.isoformat(),
+                    stdout_tail=reason,
+                    verification_mode=mode,
+                    sandbox_backend=sandbox_backend,
+                )
+
+            runner_ok = bool(report.get("ok")) and proc.returncode == 0
+            if runner_ok:
+                if mode == "process_boundary":
+                    verdict = "PASS"
+                    passed = True
+                else:
+                    verdict = "self_reported"
+                    passed = False
+            else:
+                verdict = "FAIL"
+                passed = False
+
             return self._sign(
                 task_id=task_id,
-                verdict="PASS" if ok else "FAIL",
-                passed=ok,
+                verdict=verdict,
+                passed=passed,
                 exit_code=proc.returncode,
                 duration_ms=duration_ms,
                 test_suite_sha256=baseline_test_hash,

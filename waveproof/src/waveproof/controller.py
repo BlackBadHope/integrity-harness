@@ -23,6 +23,7 @@ class TaskSpec:
     protected_test_paths: list[str]
     candidate_patch: Mapping[str, str]
     roles: list[str]
+    verification_mode: str = "process_boundary"
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,7 @@ class HybridController:
             base_files=task.base_files,
             patch_files=task.candidate_patch,
             protected_test_paths=task.protected_test_paths,
+            verification_mode=task.verification_mode,
         )
 
         return ControllerOutcome(
