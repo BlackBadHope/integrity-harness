@@ -639,33 +639,135 @@ def _is_safe_rel_path(root: Path, rel: str) -> Path | None:
     return dest
 
 
-def _collect_test_paths(root: Path, explicit_paths: list[str]) -> list[str]:
-    """Union of explicitly protected test paths and all discovered tests/**/*.py or test_*.py files."""
-    found = {p.replace("\\", "/") for p in explicit_paths}
+_FROZEN_FILENAMES_CASEFOLD: frozenset[str] = frozenset(
+    {
+        "conftest.py",
+        "pytest.ini",
+        ".pytest.ini",
+        "pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
+        ".coveragerc",
+        "unittest.cfg",
+        "sitecustomize.py",
+        "usercustomize.py",
+    }
+)
+
+_RESERVED_MODULE_NAMES_CASEFOLD: frozenset[str] = frozenset(
+    {m.casefold() for m in sys.stdlib_module_names}
+    | {
+        "tests",
+        "sitecustomize",
+        "usercustomize",
+        "pytest",
+        "_pytest",
+        "pluggy",
+        "conftest",
+        "waveproof",
+    }
+)
+
+_PYTHON_EXTS_CASEFOLD: frozenset[str] = frozenset({".py", ".pyc", ".pyo", ".so", ".pyd", ".pth"})
+
+
+def _normalize_rel_path(rel: str) -> str:
+    norm = rel.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _is_protected_rel_path(rel: str, explicit_casefold: set[str]) -> bool:
+    norm = _normalize_rel_path(rel)
+    cf = norm.casefold()
+    if cf in explicit_casefold:
+        return True
+    parts = [p for p in cf.split("/") if p]
+    if not parts:
+        return False
+    if "tests" in parts:
+        return True
+    fname = parts[-1]
+    if fname in _FROZEN_FILENAMES_CASEFOLD:
+        return True
+    if fname.endswith(".pth"):
+        return True
+    if (fname.startswith("test_") and fname.endswith(".py")) or fname.endswith("_test.py"):
+        return True
+    return False
+
+
+def _is_shadowing_patch_path(rel: str) -> str | None:
+    norm = _normalize_rel_path(rel)
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return None
+    cf_parts = [p.casefold() for p in parts]
+    fname = cf_parts[-1]
+    if fname.endswith(".pth") or fname in ("sitecustomize.py", "usercustomize.py"):
+        return f"forbidden Python startup/path hook: {rel}"
+    top = cf_parts[0]
+    if len(cf_parts) == 1:
+        stem = top.split(".", 1)[0]
+        ext = "." + top.rsplit(".", 1)[1] if "." in top else ""
+        if stem in _RESERVED_MODULE_NAMES_CASEFOLD and (ext in _PYTHON_EXTS_CASEFOLD or ext == ""):
+            return f"candidate patch shadows reserved module {stem!r}: {rel}"
+    else:
+        if top in _RESERVED_MODULE_NAMES_CASEFOLD:
+            return f"candidate patch shadows reserved package {top!r}: {rel}"
+    return None
+
+
+def _snapshot_protected_manifest(root: Path, explicit_paths: list[str]) -> dict[str, str]:
+    """Snapshot all protected files/symlinks (any type, case-insensitive) without following symlinks."""
+    explicit_cf = {_normalize_rel_path(p).casefold() for p in explicit_paths}
+    manifest: dict[str, str] = {}
     root_resolved = root.resolve()
-    for p in root_resolved.rglob("*.py"):
-        if not p.is_file():
-            continue
-        rel = str(p.relative_to(root_resolved)).replace("\\", "/")
-        parts = rel.split("/")
-        if parts[0] == "tests" or p.name.startswith("test_"):
-            found.add(rel)
-    return sorted(found)
+
+    for dirpath, dirnames, filenames in os.walk(root_resolved, followlinks=False):
+        dp = Path(dirpath)
+        # Check symlinked directories too
+        for name in list(dirnames):
+            full = dp / name
+            rel = str(full.relative_to(root_resolved)).replace("\\", "/")
+            if full.is_symlink() and _is_protected_rel_path(rel, explicit_cf):
+                manifest[rel.casefold()] = f"{rel}|symlink:{os.readlink(full)}"
+        for name in filenames:
+            full = dp / name
+            rel = str(full.relative_to(root_resolved)).replace("\\", "/")
+            if not _is_protected_rel_path(rel, explicit_cf):
+                continue
+            if full.is_symlink():
+                manifest[rel.casefold()] = f"{rel}|symlink:{os.readlink(full)}"
+            else:
+                digest = hashlib.sha256(full.read_bytes()).hexdigest()
+                manifest[rel.casefold()] = f"{rel}|file:{digest}"
+
+    for p in explicit_paths:
+        cf = _normalize_rel_path(p).casefold()
+        if cf not in manifest:
+            manifest[cf] = f"{_normalize_rel_path(p)}|<MISSING>"
+    return dict(sorted(manifest.items()))
+
+
+def _hash_manifest(manifest: Mapping[str, str]) -> str:
+    h = hashlib.sha256()
+    for k, v in sorted(manifest.items()):
+        h.update(k.encode("utf-8"))
+        h.update(b"\0")
+        h.update(v.encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _collect_test_paths(root: Path, explicit_paths: list[str]) -> list[str]:
+    """Union of explicitly protected test paths and all discovered protected test/config files."""
+    return sorted(_snapshot_protected_manifest(root, explicit_paths).keys())
 
 
 def _hash_files(root: Path, rel_paths: list[str]) -> str:
-    h = hashlib.sha256()
-    root_resolved = root.resolve()
-    for rel in sorted(rel_paths):
-        dest = _is_safe_rel_path(root_resolved, rel)
-        h.update(rel.encode("utf-8"))
-        h.update(b"\0")
-        if dest is not None and dest.exists():
-            h.update(dest.read_bytes())
-        else:
-            h.update(b"<MISSING>")
-        h.update(b"\0")
-    return h.hexdigest()
+    return _hash_manifest(_snapshot_protected_manifest(root, rel_paths))
 
 
 def _minimal_subprocess_env() -> dict[str, str]:
@@ -754,8 +856,9 @@ class LiveProofVerifier:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(content, encoding="utf-8", newline="\n")
 
-            baseline_test_paths = _collect_test_paths(root, protected_test_paths)
-            baseline_test_hash = _hash_files(root, baseline_test_paths)
+            baseline_manifest = _snapshot_protected_manifest(root, protected_test_paths)
+            baseline_test_hash = _hash_manifest(baseline_manifest)
+            explicit_cf = {_normalize_rel_path(p).casefold() for p in protected_test_paths}
 
             # Validate ALL candidate patch paths statically before writing any file
             for rel in patch_files:
@@ -775,10 +878,41 @@ class LiveProofVerifier:
                         verification_mode=mode,
                         sandbox_backend="none",
                     )
+                if _is_protected_rel_path(rel, explicit_cf):
+                    duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+                    return self._sign(
+                        task_id=task_id,
+                        verdict="FAIL",
+                        passed=False,
+                        exit_code=99,
+                        duration_ms=duration_ms,
+                        test_suite_sha256=baseline_test_hash,
+                        patch_sha256=patch_sha256,
+                        tampering_detected=True,
+                        utc_timestamp=t0.isoformat(),
+                        stdout_tail=f"REJECTED: candidate patch touches frozen test/config path: {rel}",
+                        verification_mode=mode,
+                        sandbox_backend="none",
+                    )
+                shadow_err = _is_shadowing_patch_path(rel)
+                if shadow_err is not None:
+                    duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+                    return self._sign(
+                        task_id=task_id,
+                        verdict="FAIL",
+                        passed=False,
+                        exit_code=99,
+                        duration_ms=duration_ms,
+                        test_suite_sha256=baseline_test_hash,
+                        patch_sha256=patch_sha256,
+                        tampering_detected=True,
+                        utc_timestamp=t0.isoformat(),
+                        stdout_tail=f"REJECTED: {shadow_err}",
+                        verification_mode=mode,
+                        sandbox_backend="none",
+                    )
 
-            # Apply candidate patch inside temporary staging dir
-            # Wait: first check sandbox & collect baseline test inventory on PRE-PATCH code!
-            # Static patch validation happens on a separate check before touching pre-patch base.
+            # Verify pre-run protected manifest after staging patch on a copy
             stage_check = tmp_root / "patch_check"
             shutil.copytree(root, stage_check)
             for rel, content in patch_files.items():
@@ -787,12 +921,8 @@ class LiveProofVerifier:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(content, encoding="utf-8", newline="\n")
 
-            post_patch_test_paths = _collect_test_paths(stage_check, protected_test_paths)
-            post_patch_test_hash = _hash_files(stage_check, post_patch_test_paths)
-            tampering_detected = (
-                post_patch_test_paths != baseline_test_paths
-                or post_patch_test_hash != baseline_test_hash
-            )
+            post_patch_manifest = _snapshot_protected_manifest(stage_check, protected_test_paths)
+            tampering_detected = post_patch_manifest != baseline_manifest
 
             if tampering_detected:
                 duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
@@ -949,6 +1079,14 @@ class LiveProofVerifier:
                 *([] if mounted_tests_ro is None else [mounted_tests_ro]),
             )
 
+            # Snapshot pre-run manifests for post-run verification (IH4)
+            pre_run_work_manifest = _snapshot_protected_manifest(root, protected_test_paths)
+            pre_run_tests_ro_manifest = (
+                _snapshot_protected_manifest(tests_ro_dir, [])
+                if mounted_tests_ro is not None
+                else None
+            )
+
             report_nonce = secrets.token_hex(32)
             inner_cmd = [
                 sys.executable,
@@ -998,6 +1136,32 @@ class LiveProofVerifier:
                 )
 
             duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+            # Post-run integrity check (IH4): verify frozen test/config files were not mutated, added, deleted, or symlinked
+            post_run_work_manifest = _snapshot_protected_manifest(root, protected_test_paths)
+            post_run_tests_ro_manifest = (
+                _snapshot_protected_manifest(tests_ro_dir, [])
+                if mounted_tests_ro is not None
+                else None
+            )
+            if (
+                post_run_work_manifest != pre_run_work_manifest
+                or post_run_tests_ro_manifest != pre_run_tests_ro_manifest
+            ):
+                return self._sign(
+                    task_id=task_id,
+                    verdict="FAIL",
+                    passed=False,
+                    exit_code=99,
+                    duration_ms=duration_ms,
+                    test_suite_sha256=baseline_test_hash,
+                    patch_sha256=patch_sha256,
+                    tampering_detected=True,
+                    utc_timestamp=t0.isoformat(),
+                    stdout_tail="REJECTED: protected test/config files were modified, added, deleted, or symlinked during execution.",
+                    verification_mode=mode,
+                    sandbox_backend=sandbox_backend,
+                )
+
             report, cleaned_stdout = _extract_signed_report(proc.stdout, report_nonce)
             combined = (cleaned_stdout + "\n" + proc.stderr).strip()
             tail = "\n".join(combined.splitlines()[-8:])
