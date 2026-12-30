@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import posixpath
+import re
 import secrets
 import shutil
 import subprocess
@@ -23,18 +24,25 @@ class SandboxUnavailableError(RuntimeError):
     """Raised when an OS sandbox backend is required but unavailable on the host."""
 
 
+_SUPPORTED_BACKENDS = ("auto", "bwrap", "unshare", "docker", "podman", "wsl", "none")
+_SAFE_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,200}$")
+_SAFE_DISTRO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
 @dataclass(frozen=True)
 class SandboxConfig:
     """Resource and isolation limits enforced inside the OS sandbox."""
 
-    backend: str = "auto"  # "auto", "bwrap", "unshare", "none"
+    backend: str = "auto"  # "auto", "bwrap", "unshare", "docker", "podman", "wsl", "none"
     cpu_limit_s: int = 10
     memory_limit_mb: int = 512
     max_procs: int = 64
     max_fsize_mb: int = 32
+    container_image: str = "python:3.12-slim"
+    wsl_distro: str | None = None
 
     def __post_init__(self) -> None:
-        if self.backend not in ("auto", "bwrap", "unshare", "none"):
+        if self.backend not in _SUPPORTED_BACKENDS:
             raise ValueError(f"Unsupported sandbox backend: {self.backend!r}")
         if self.cpu_limit_s < 1:
             raise ValueError("cpu_limit_s must be >= 1")
@@ -44,9 +52,14 @@ class SandboxConfig:
             raise ValueError("max_procs must be >= 4")
         if self.max_fsize_mb < 1:
             raise ValueError("max_fsize_mb must be >= 1")
+        if not isinstance(self.container_image, str) or not _SAFE_IMAGE_RE.match(self.container_image):
+            raise ValueError(f"Invalid container_image: {self.container_image!r}")
+        if self.wsl_distro is not None:
+            if not isinstance(self.wsl_distro, str) or not _SAFE_DISTRO_RE.match(self.wsl_distro):
+                raise ValueError(f"Invalid wsl_distro: {self.wsl_distro!r}")
 
 
-_SANDBOX_PROBE_CACHE: dict[tuple[str, str], str | None] = {}
+_SANDBOX_PROBE_CACHE: dict[tuple[str, ...], str | None] = {}
 
 _UNSHARE_WRAPPER_SCRIPT = r"""
 set -eu
@@ -54,7 +67,11 @@ NEWROOT="$1"
 WORK="$2"
 EXTRA_RO="$3"
 TESTS_RO="$4"
-shift 4
+WP_RO="$5"
+shift 5
+if [ "$NEWROOT" = "__MKTEMP__" ]; then
+    NEWROOT="$(mktemp -d /tmp/wp_newroot_XXXXXX)"
+fi
 mount --make-rprivate /
 mount -t tmpfs -o size=64m tmpfs "$NEWROOT"
 mkdir -p "$NEWROOT/work" "$NEWROOT/tmp" "$NEWROOT/var/tmp" "$NEWROOT/proc" "$NEWROOT/dev" "$NEWROOT/oldroot"
@@ -78,6 +95,11 @@ if [ -n "$TESTS_RO" ] && [ -d "$TESTS_RO" ]; then
     mount --rbind "$TESTS_RO" "$NEWROOT/tests_ro"
     mount -o remount,ro,rbind "$NEWROOT/tests_ro" 2>/dev/null || mount -o remount,ro,bind "$NEWROOT/tests_ro"
 fi
+if [ -n "$WP_RO" ] && [ -d "$WP_RO" ]; then
+    mkdir -p "$NEWROOT/waveproof_ro"
+    mount --rbind "$WP_RO" "$NEWROOT/waveproof_ro"
+    mount -o remount,ro,rbind "$NEWROOT/waveproof_ro" 2>/dev/null || mount -o remount,ro,bind "$NEWROOT/waveproof_ro"
+fi
 mount -t proc proc "$NEWROOT/proc" 2>/dev/null || true
 for dev in null zero urandom random; do
     if [ -e "/dev/$dev" ]; then
@@ -92,8 +114,14 @@ umount -l /oldroot
 rmdir /oldroot
 mount -t tmpfs -o remount,ro tmpfs /
 cd /work
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TMPDIR=/work/.tmp TMP=/work/.tmp TEMP=/work/.tmp HOME=/work/.home
 exec setpriv --bounding-set -all --inh-caps -all --ambient-caps -all --no-new-privs -- "$@"
 """
+
+
+def _waveproof_src_dir() -> Path:
+    """Return directory containing the waveproof package so sandboxed -I tests can import boundary_helper."""
+    return Path(__file__).resolve().parent.parent
 
 
 def _extra_ro_prefix_for_python() -> str:
@@ -154,6 +182,9 @@ def _build_bwrap_cmd(
     ])
     if tests_ro_dir is not None:
         cmd.extend(["--ro-bind", str(tests_ro_dir), "/tests_ro"])
+    wp_src = _waveproof_src_dir()
+    if wp_src.is_dir():
+        cmd.extend(["--ro-bind", str(wp_src), "/waveproof_ro"])
     cmd.extend(["--remount-ro", "/", "--chdir", "/work", "--"])
     cmd.extend(inner_cmd)
     return cmd
@@ -165,6 +196,7 @@ def _build_unshare_cmd(
     inner_cmd: list[str],
     tests_ro_dir: Path | None = None,
 ) -> list[str]:
+    wp_src = _waveproof_src_dir()
     return [
         "unshare",
         "--user",
@@ -183,6 +215,124 @@ def _build_unshare_cmd(
         str(work_dir),
         _extra_ro_prefix_for_python(),
         str(tests_ro_dir) if tests_ro_dir is not None else "",
+        str(wp_src) if wp_src.is_dir() else "",
+        *inner_cmd,
+    ]
+
+
+def _build_container_cmd(
+    runtime: str,
+    work_dir: Path,
+    inner_cmd: list[str],
+    *,
+    tests_ro_dir: Path | None = None,
+    config: SandboxConfig | None = None,
+) -> list[str]:
+    if runtime not in ("docker", "podman"):
+        raise ValueError(f"Unsupported container runtime: {runtime!r}")
+    cfg = config or SandboxConfig(backend=runtime)
+    cmd = [
+        runtime,
+        "run",
+        "--rm",
+        "-i",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        f"--pids-limit={cfg.max_procs}",
+        f"--memory={cfg.memory_limit_mb}m",
+        "--cpus=1",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=64m",
+        "--workdir",
+        "/work",
+        "-e",
+        "PYTHONNOUSERSITE=1",
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "-e",
+        "PYTHONUNBUFFERED=1",
+        "-e",
+        "TMPDIR=/work/.tmp",
+        "-e",
+        "TMP=/work/.tmp",
+        "-e",
+        "TEMP=/work/.tmp",
+        "-e",
+        "HOME=/work/.home",
+        "-v",
+        f"{work_dir.resolve()}:/work:rw",
+    ]
+    if tests_ro_dir is not None:
+        cmd.extend(["-v", f"{tests_ro_dir.resolve()}:/tests_ro:ro"])
+    wp_src = _waveproof_src_dir()
+    if wp_src.is_dir():
+        cmd.extend(["-v", f"{wp_src}:/waveproof_ro:ro"])
+    cmd.append(cfg.container_image)
+    cmd.extend(inner_cmd)
+    return cmd
+
+
+def _wsl_base_args(config: SandboxConfig | None = None) -> list[str]:
+    base = ["wsl"]
+    if config is not None and config.wsl_distro:
+        base.extend(["-d", config.wsl_distro])
+    return base
+
+
+def _to_wsl_path(host_path: Path, *, config: SandboxConfig | None = None) -> str:
+    raw = str(host_path.resolve())
+    if sys.platform != "win32":
+        return raw
+    if len(raw) >= 3 and raw[1] == ":" and raw[2] in ("\\", "/"):
+        drive = raw[0].lower()
+        rest = raw[3:].replace("\\", "/")
+        return f"/mnt/{drive}/{rest}" if rest else f"/mnt/{drive}"
+    proc = subprocess.run(
+        [*_wsl_base_args(config), "--", "wslpath", "-a", "-u", raw],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip().startswith("/"):
+        raise SandboxUnavailableError(f"wslpath failed for {raw!r}: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def _build_wsl_cmd(
+    work_dir: Path,
+    inner_cmd: list[str],
+    *,
+    tests_ro_dir: Path | None = None,
+    config: SandboxConfig | None = None,
+) -> list[str]:
+    wsl_work = _to_wsl_path(work_dir, config=config)
+    wsl_tests_ro = _to_wsl_path(tests_ro_dir, config=config) if tests_ro_dir is not None else ""
+    wp_src = _waveproof_src_dir()
+    wsl_wp_ro = _to_wsl_path(wp_src, config=config) if wp_src.is_dir() else ""
+    return [
+        *_wsl_base_args(config),
+        "--",
+        "unshare",
+        "--user",
+        "--map-root-user",
+        "--mount",
+        "--ipc",
+        "--uts",
+        "--net",
+        "--pid",
+        "--fork",
+        "sh",
+        "-c",
+        _UNSHARE_WRAPPER_SCRIPT,
+        "sh",
+        "__MKTEMP__",
+        wsl_work,
+        "",
+        wsl_tests_ro,
+        wsl_wp_ro,
         *inner_cmd,
     ]
 
@@ -284,29 +434,123 @@ def _probe_unshare() -> bool:
         return False
 
 
-def detect_sandbox_backend(preferred: str = "auto") -> str | None:
-    """Detect and actively probe a working OS sandbox backend ('bwrap' or 'unshare'), or return None."""
+def _probe_container(runtime: str, *, config: SandboxConfig | None = None) -> bool:
+    if runtime not in ("docker", "podman"):
+        return False
+    if not shutil.which(runtime):
+        return False
+    cfg = config or SandboxConfig(backend=runtime)
+    probe_cmd = [
+        runtime,
+        "run",
+        "--rm",
+        "-i",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        f"--pids-limit={cfg.max_procs}",
+        f"--memory={cfg.memory_limit_mb}m",
+        "--cpus=1",
+        cfg.container_image,
+        "python3",
+        "-I",
+        "-c",
+        _SANDBOX_CAP_PROBE_CODE,
+    ]
+    try:
+        proc = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=15.0, check=False)
+        return proc.returncode == 0 and proc.stdout.strip() == "SANDBOX_CAP_OK"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _probe_wsl(*, config: SandboxConfig | None = None) -> bool:
+    if sys.platform != "win32":
+        return False
+    if not shutil.which("wsl"):
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="waveproof_wsl_probe_") as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            cmd = _build_wsl_cmd(
+                work,
+                ["python3", "-I", "-c", _SANDBOX_CAP_PROBE_CODE, "check_bnd"],
+                config=config,
+            )
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15.0, check=False)
+            return proc.returncode == 0 and proc.stdout.strip() == "SANDBOX_CAP_OK"
+    except (OSError, subprocess.SubprocessError, SandboxUnavailableError):
+        return False
+
+
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+def detect_sandbox_backend(preferred: str = "auto", *, config: SandboxConfig | None = None) -> str | None:
+    """Detect and actively probe a working OS sandbox backend, or return None (fail closed)."""
     if preferred == "none":
         return None
-    if preferred not in ("auto", "bwrap", "unshare"):
+    if preferred not in _SUPPORTED_BACKENDS:
         raise ValueError(f"Unsupported sandbox backend: {preferred!r}")
-    if not sys.platform.startswith("linux"):
-        return None
 
-    cache_key = (preferred, sys.executable)
+    env_override = os.environ.get("WAVEPROOF_SANDBOX_BACKEND", "").strip().lower()
+    if preferred == "auto" and env_override in _SUPPORTED_BACKENDS and env_override != "auto":
+        preferred = env_override
+        if preferred == "none":
+            return None
+
+    wsl_opt_in = _env_truthy("WAVEPROOF_ENABLE_WSL_SANDBOX")
+    container_opt_in = _env_truthy("WAVEPROOF_ENABLE_CONTAINER_SANDBOX")
+    img_key = config.container_image if config is not None else "python:3.12-slim"
+    distro_key = (config.wsl_distro or "") if config is not None else ""
+    cache_key = (
+        sys.platform,
+        preferred,
+        sys.executable,
+        "1" if wsl_opt_in else "0",
+        "1" if container_opt_in else "0",
+        img_key,
+        distro_key,
+    )
     if cache_key in _SANDBOX_PROBE_CACHE:
         return _SANDBOX_PROBE_CACHE[cache_key]
 
     result: str | None = None
     if preferred == "bwrap":
-        result = "bwrap" if _probe_bwrap() else None
+        result = "bwrap" if (sys.platform.startswith("linux") and _probe_bwrap()) else None
     elif preferred == "unshare":
-        result = "unshare" if _probe_unshare() else None
+        result = "unshare" if (sys.platform.startswith("linux") and _probe_unshare()) else None
+    elif preferred in ("docker", "podman"):
+        result = preferred if _probe_container(preferred, config=config) else None
+    elif preferred == "wsl":
+        result = "wsl" if (sys.platform == "win32" and _probe_wsl(config=config)) else None
     else:
-        if _probe_bwrap():
-            result = "bwrap"
-        elif _probe_unshare():
-            result = "unshare"
+        if sys.platform.startswith("linux"):
+            if _probe_bwrap():
+                result = "bwrap"
+            elif _probe_unshare():
+                result = "unshare"
+            elif container_opt_in:
+                if _probe_container("docker", config=config):
+                    result = "docker"
+                elif _probe_container("podman", config=config):
+                    result = "podman"
+        elif sys.platform == "win32":
+            if wsl_opt_in and _probe_wsl(config=config):
+                result = "wsl"
+            elif container_opt_in:
+                if _probe_container("docker", config=config):
+                    result = "docker"
+                elif _probe_container("podman", config=config):
+                    result = "podman"
+        elif container_opt_in:
+            if _probe_container("docker", config=config):
+                result = "docker"
+            elif _probe_container("podman", config=config):
+                result = "podman"
 
     _SANDBOX_PROBE_CACHE[cache_key] = result
     return result
@@ -337,6 +581,9 @@ resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
 resource.setrlimit(resource.RLIMIT_AS, (mem_b, mem_b))
 resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_b, fsize_b))
 resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
+
+if os.path.isdir("/waveproof_ro"):
+    sys.path.insert(0, "/waveproof_ro")
 
 if mode == "process_boundary":
     os.environ["WAVEPROOF_CANDIDATE_DIR"] = root
@@ -422,6 +669,9 @@ resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
 
 boundary_violated = False
 cand_real = os.path.realpath(root)
+
+if os.path.isdir("/waveproof_ro"):
+    sys.path.insert(0, "/waveproof_ro")
 
 if mode == "process_boundary":
     if sys.platform.startswith("linux"):
@@ -1106,7 +1356,7 @@ class LiveProofVerifier:
                 )
 
             # Fail closed: NEVER execute untrusted code without an active OS sandbox
-            sandbox_backend = detect_sandbox_backend(self.sandbox.backend)
+            sandbox_backend = detect_sandbox_backend(self.sandbox.backend, config=self.sandbox)
             if sandbox_backend is None:
                 duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
                 return self._sign(
@@ -1123,6 +1373,20 @@ class LiveProofVerifier:
                     verification_mode=mode,
                     sandbox_backend="none",
                 )
+
+            def _build_backend_cmd(inner: list[str], tests_ro: Path | None) -> list[str]:
+                if sandbox_backend == "bwrap":
+                    return _build_bwrap_cmd(root, empty_dir, inner, tests_ro_dir=tests_ro)
+                if sandbox_backend == "unshare":
+                    return _build_unshare_cmd(newroot_dir, root, inner, tests_ro_dir=tests_ro)
+                if sandbox_backend in ("docker", "podman"):
+                    return _build_container_cmd(sandbox_backend, root, inner, tests_ro_dir=tests_ro, config=self.sandbox)
+                if sandbox_backend == "wsl":
+                    return _build_wsl_cmd(root, inner, tests_ro_dir=tests_ro, config=self.sandbox)
+                raise SandboxUnavailableError(f"Unsupported sandbox backend: {sandbox_backend!r}")
+
+            inner_py = "python3" if sandbox_backend in ("docker", "podman", "wsl") else sys.executable
+            use_host_env = sandbox_backend in ("bwrap", "unshare")
 
             # In process_boundary mode, mount tests/ separately and read-only at /tests_ro
             mounted_tests_ro: Path | None = None
@@ -1168,7 +1432,7 @@ class LiveProofVerifier:
             )
             disc_nonce = secrets.token_hex(32)
             disc_inner = [
-                sys.executable,
+                inner_py,
                 "-I",
                 "-c",
                 _DISCOVERY_RUNNER_CODE,
@@ -1180,16 +1444,13 @@ class LiveProofVerifier:
                 str(self.sandbox.max_procs),
                 str(self.sandbox.max_fsize_mb * 1024 * 1024),
             ]
-            disc_cmd = (
-                _build_bwrap_cmd(root, empty_dir, disc_inner, tests_ro_dir=mounted_tests_ro)
-                if sandbox_backend == "bwrap"
-                else _build_unshare_cmd(newroot_dir, root, disc_inner, tests_ro_dir=mounted_tests_ro)
-            )
+            disc_cmd = _build_backend_cmd(disc_inner, mounted_tests_ro)
+            run_env = _minimal_subprocess_env() if use_host_env else None
             try:
                 disc_proc = subprocess.run(
                     disc_cmd,
                     cwd=root,
-                    env=_minimal_subprocess_env(),
+                    env=run_env,
                     input=disc_nonce + "\n",
                     capture_output=True,
                     text=True,
@@ -1266,7 +1527,7 @@ class LiveProofVerifier:
 
             report_nonce = secrets.token_hex(32)
             inner_cmd = [
-                sys.executable,
+                inner_py,
                 "-I",
                 "-c",
                 _SANDBOX_RUNNER_CODE,
@@ -1278,16 +1539,13 @@ class LiveProofVerifier:
                 str(self.sandbox.max_procs),
                 str(self.sandbox.max_fsize_mb * 1024 * 1024),
             ]
-            if sandbox_backend == "bwrap":
-                cmd = _build_bwrap_cmd(root, empty_dir, inner_cmd, tests_ro_dir=mounted_tests_ro)
-            else:
-                cmd = _build_unshare_cmd(newroot_dir, root, inner_cmd, tests_ro_dir=mounted_tests_ro)
+            cmd = _build_backend_cmd(inner_cmd, mounted_tests_ro)
 
             try:
                 proc = subprocess.run(
                     cmd,
                     cwd=root,
-                    env=_minimal_subprocess_env(),
+                    env=run_env,
                     input=report_nonce + "\n",
                     capture_output=True,
                     text=True,

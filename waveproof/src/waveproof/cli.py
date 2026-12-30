@@ -345,14 +345,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-cost", type=float, default=0.45, help="Hard pre-call USD cap (default: $0.45).")
     parser.add_argument("--export-receipt", type=Path, default=None, help="Optional path to save drift_receipt.v1 JSON bundle.")
     parser.add_argument("--mcp-stdio", action="store_true", help="Run minimal 3-primitive stdio MCP server.")
+    parser.add_argument(
+        "--sandbox",
+        default="auto",
+        choices=["auto", "bwrap", "unshare", "docker", "podman", "wsl", "none"],
+        help="OS sandbox backend for LIVE_PROOF verification (default: auto).",
+    )
+    parser.add_argument("--container-image", default="python:3.12-slim", help="OCI image for --sandbox docker|podman.")
+    parser.add_argument("--wsl-distro", default=None, help="Optional WSL2 distro name for --sandbox wsl.")
     args = parser.parse_args(argv)
 
+    sandbox_cfg = SandboxConfig(
+        backend=args.sandbox,
+        container_image=args.container_image,
+        wsl_distro=args.wsl_distro,
+    )
+
     if args.mcp_stdio:
-        return _serve_mcp_stdio(server_max_cost_usd=args.max_cost)
+        return _serve_mcp_stdio(server_max_cost_usd=args.max_cost, sandbox=sandbox_cfg)
 
     provider = "replay" if args.replay else detect_provider(args.provider)
     budget = BudgetGuard(max_cost_usd=args.max_cost)
-    controller = HybridController(provider=provider, budget=budget, k_workers=args.k)
+    verifier = LiveProofVerifier(sandbox=sandbox_cfg)
+    controller = HybridController(provider=provider, budget=budget, k_workers=args.k, verifier=verifier)
     tasks = build_mini_kv_tasks()
 
     t_all = time.perf_counter()

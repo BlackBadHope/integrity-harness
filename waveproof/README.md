@@ -16,7 +16,13 @@ pip install -e .
 waveproof --replay --k 10 --export-receipt receipt.json
 ```
 
-> **OS Sandbox Requirement (Fail-Closed):** `waveproof --replay` requires a working Linux OS sandbox (`bwrap` or Linux `unshare`+`setpriv`) to execute candidate patches and issue trusted `PASS` verdicts. On Windows, macOS, or any unsandboxed host, `LiveProofVerifier` intentionally fails closed with verdict `UNVERIFIED` (`passed=False`, non-zero exit code) **without executing untrusted code**.
+> **OS Sandbox Requirement (Linux / Windows / macOS — Fail-Closed):**
+> - **Linux:** Auto-detects native `bwrap` or `unshare`+`setpriv` for trusted `PASS`.
+> - **Windows:** Run inside **WSL2** (`waveproof --replay --sandbox wsl` or `WAVEPROOF_ENABLE_WSL_SANDBOX=1`) or a hardened OCI container (**Docker** / **Podman** via `--sandbox docker` / `--sandbox podman` or `WAVEPROOF_ENABLE_CONTAINER_SANDBOX=1`).
+> - **macOS:** Run inside a hardened OCI container (**Docker** or **Podman** via `--sandbox docker` / `--sandbox podman` or `WAVEPROOF_ENABLE_CONTAINER_SANDBOX=1`).
+> - Without an active OS sandbox (default on Windows/macOS unless opted in), `LiveProofVerifier` fails closed with verdict `UNVERIFIED` (`passed=False`, non-zero exit code) **without executing untrusted code**.
+>
+> **Writing `process_boundary` tests:** Tests that `import` candidate modules can only yield `self_reported`. Use `call_candidate_json` / `run_candidate_python` from `waveproof.boundary_helper` — see the runnable example in [`../examples/process_boundary_example/`](../examples/process_boundary_example/).
 
 ### 2. Live BYOK Run (Gemini / OpenAI / Anthropic)
 

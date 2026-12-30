@@ -11,6 +11,12 @@ from .wave_kernel import (
     WaveResult,
     run_stateless_wave,
 )
+from .boundary_helper import (
+    CandidateExecutionError,
+    CandidateProcessResult,
+    call_candidate_json,
+    run_candidate_python,
+)
 from .controller import HybridController, TaskSpec, ControllerOutcome
 from .live_proof import (
     LiveProofVerifier,
@@ -25,6 +31,10 @@ from .live_proof import (
 
 __all__ = [
     "__version__",
+    "CandidateExecutionError",
+    "CandidateProcessResult",
+    "run_candidate_python",
+    "call_candidate_json",
     "CanonicalPrefix",
     "BudgetGuard",
     "WaveRequest",

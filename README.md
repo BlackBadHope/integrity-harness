@@ -25,8 +25,13 @@ waveproof --replay --k 10 --export-receipt receipt.json
 waveproof --mcp-stdio
 ```
 
-- **OS sandbox fail-closed behavior:** `waveproof --replay` requires a working Linux OS sandbox (`bwrap` or `unshare`+`setpriv`) to execute candidate patches and issue a trusted `PASS` verdict (`verification_mode="process_boundary"`). On Windows, macOS, or any unsandboxed host, `LiveProofVerifier` intentionally fails closed with `UNVERIFIED` (`passed=False`, non-zero CLI exit) **without executing untrusted code**.
-- **MCP `live_proof_verify` gating:** `waveproof --mcp-stdio` exposes `live_proof_verify` **only** when a Linux OS sandbox is available. On unsandboxed hosts, `live_proof_verify` is omitted from `tools/list` and direct calls fail closed with `UNVERIFIED` (JSON-RPC error `-32001`).
+- **OS sandbox fail-closed behavior (Linux / Windows / macOS):**
+  - **Linux:** Native `bwrap` (bubblewrap) or Linux `unshare`+`setpriv` namespaces are auto-detected for trusted `PASS` (`verification_mode="process_boundary"`).
+  - **Windows:** Enable a trusted Linux OS sandbox via **WSL2** (`waveproof --replay --sandbox wsl` or `WAVEPROOF_ENABLE_WSL_SANDBOX=1`) or a hardened OCI container (**Docker** / **Podman** via `--sandbox docker` / `--sandbox podman` or `WAVEPROOF_ENABLE_CONTAINER_SANDBOX=1`).
+  - **macOS:** Enable a hardened OCI container (**Docker** or **Podman** via `--sandbox docker` / `--sandbox podman` or `WAVEPROOF_ENABLE_CONTAINER_SANDBOX=1`).
+  - Without an active OS sandbox (default on Windows/macOS unless opted in), `LiveProofVerifier` intentionally fails closed with `UNVERIFIED` (`passed=False`, non-zero CLI exit) **without executing untrusted code**.
+- **Process-boundary tests (`waveproof.boundary_helper`):** Ordinary `unittest` tests that `import` candidate modules can only receive `self_reported` (`passed=False`). Use `call_candidate_json(...)` or `run_candidate_python(...)` from `waveproof.boundary_helper` to invoke candidate code across an OS process boundary and earn trusted `PASS`. See the runnable example in [`examples/process_boundary_example/`](examples/process_boundary_example/).
+- **MCP `live_proof_verify` gating:** `waveproof --mcp-stdio` exposes `live_proof_verify` **only** when an OS sandbox is available. On unsandboxed hosts, `live_proof_verify` is omitted from `tools/list` and direct calls fail closed with `UNVERIFIED` (JSON-RPC error `-32001`).
 - See [`waveproof/SECURITY.md`](waveproof/SECURITY.md) for the full threat model, verdict matrix (`PASS`, `self_reported`, `FAIL`, `UNVERIFIED`), and receipt integrity verification (`verify_receipt_checksum`, `verify_receipt_attestation`, `verify_receipt_integrity`).
 
 ## Repository Layout
