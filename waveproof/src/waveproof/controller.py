@@ -110,6 +110,12 @@ class HybridController:
         max_coup_steps: int = 3,
         verifier: LiveProofVerifier | None = None,
     ) -> None:
+        if k_workers < 1:
+            raise ValueError("k_workers must be >= 1")
+        if max_waves < 0:
+            raise ValueError("max_waves must be >= 0")
+        if max_coup_steps < 0:
+            raise ValueError("max_coup_steps must be >= 0")
         self.provider = provider
         self.budget = budget
         self.k_workers = k_workers
@@ -150,59 +156,139 @@ class HybridController:
         prefix = CanonicalPrefix.from_text(
             f"SYSTEM: Read-only verification worker for {task.task_id} ({task.category}).\n{repo_blob}"
         )
+        mode = "COUP_STATEFUL_LOOP" if task.category == "COUP" else "STATELESS_WAVE_VERIFY"
 
-        # Phase 1: Stateless K-way read-only fan-out wave (byte-exact prefix lock)
-        roles = task.roles[: self.k_workers]
-        reqs = [
-            WaveRequest(
-                role_id=role,
-                prefix=prefix,
-                suffix_prompt=f"ROLE={role} TASK={task.task_id} WAVE=1 Emit JSON with patch_files.",
-            )
-            for role in roles
-        ]
-        wave_results: list[WaveResult] = run_stateless_wave(
-            requests=reqs,
-            provider=self.provider,
-            budget=self.budget,
-            max_workers=self.k_workers,
-            replay_fn=replay_fn,
-        )
-        wave_latency_ms = max((r.latency_ms for r in wave_results), default=0.0)
-        total_cost = sum(r.estimated_cost_usd for r in wave_results)
-
-        worker_patch = _adjudicate_worker_patches(wave_results)
-
-        # Phase 2: Deterministic routing (LOC/SEC single verify vs COUP bounded stateful steps)
-        if task.category == "COUP":
-            mode = "COUP_STATEFUL_LOOP"
-            coup_steps = min(len(worker_patch), self.max_coup_steps) if worker_patch else 0
-        else:
-            mode = "STATELESS_WAVE_VERIFY"
-            coup_steps = 0
-
-        if worker_patch is None:
-            receipt = self._failed_receipt(
-                task=task,
-                reason="FAIL: workers did not emit a valid JSON patch_files mapping.",
-            )
-        else:
-            receipt = self.verifier.verify(
+        if self.max_waves == 0:
+            return ControllerOutcome(
                 task_id=task.task_id,
-                base_files=task.base_files,
-                patch_files=worker_patch,
-                protected_test_paths=task.protected_test_paths,
-                verification_mode=task.verification_mode,
+                category=task.category,
+                mode=mode,
+                waves_executed=0,
+                coup_steps_executed=0,
+                prefix_sha256=prefix.prefix_sha256,
+                wave_latency_ms=0.0,
+                total_cost_usd=0.0,
+                receipt=self._failed_receipt(
+                    task=task,
+                    reason="FAIL: max_waves=0 prevented wave execution.",
+                ),
             )
 
+        roles = task.roles[: self.k_workers]
+        waves_executed = 0
+        coup_steps_executed = 0
+        total_cost = 0.0
+        max_wave_latency_ms = 0.0
+        last_feedback = ""
+        receipt: ProofReceipt | None = None
+
+        for wave_idx in range(1, self.max_waves + 1):
+            reqs = [
+                WaveRequest(
+                    role_id=role,
+                    prefix=prefix,
+                    suffix_prompt=(
+                        f"ROLE={role} TASK={task.task_id} WAVE={wave_idx}"
+                        + (f" PREV_FEEDBACK={last_feedback}" if last_feedback else "")
+                        + " Emit JSON with patch_files."
+                    ),
+                )
+                for role in roles
+            ]
+            wave_results: list[WaveResult] = run_stateless_wave(
+                requests=reqs,
+                provider=self.provider,
+                budget=self.budget,
+                max_workers=self.k_workers,
+                replay_fn=replay_fn,
+            )
+            waves_executed += 1
+            max_wave_latency_ms = max(
+                max_wave_latency_ms, max((r.latency_ms for r in wave_results), default=0.0)
+            )
+            total_cost += sum(r.estimated_cost_usd for r in wave_results)
+
+            worker_patch = _adjudicate_worker_patches(wave_results)
+            if worker_patch is None:
+                receipt = self._failed_receipt(
+                    task=task,
+                    reason=f"FAIL: wave {wave_idx} workers did not emit a valid JSON patch_files mapping.",
+                )
+            else:
+                receipt = self.verifier.verify(
+                    task_id=task.task_id,
+                    base_files=task.base_files,
+                    patch_files=worker_patch,
+                    protected_test_paths=task.protected_test_paths,
+                    verification_mode=task.verification_mode,
+                )
+
+            if receipt.verdict in ("PASS", "UNVERIFIED"):
+                break
+
+            last_feedback = f"{receipt.verdict}:{receipt.exit_code}:{receipt.stdout_tail[:160]}"
+
+            # Bounded stateful refinement loop for coupled cross-file tasks (COUP)
+            if task.category == "COUP" and self.max_coup_steps > 0:
+                accumulated_patch: dict[str, str] = dict(worker_patch or {})
+                stateful_role = roles[0] if roles else "COUP_REFINER"
+                for step_idx in range(1, self.max_coup_steps + 1):
+                    step_req = WaveRequest(
+                        role_id=stateful_role,
+                        prefix=prefix,
+                        suffix_prompt=(
+                            f"ROLE={stateful_role} TASK={task.task_id} WAVE={wave_idx} "
+                            f"STEP={step_idx}/{self.max_coup_steps} "
+                            f"PATCHED={','.join(sorted(accumulated_patch.keys()))} "
+                            f"PREV_FEEDBACK={last_feedback} Emit JSON with incremental patch_files."
+                        ),
+                    )
+                    step_results = run_stateless_wave(
+                        requests=[step_req],
+                        provider=self.provider,
+                        budget=self.budget,
+                        max_workers=1,
+                        replay_fn=replay_fn,
+                    )
+                    coup_steps_executed += 1
+                    max_wave_latency_ms = max(
+                        max_wave_latency_ms,
+                        max((r.latency_ms for r in step_results), default=0.0),
+                    )
+                    total_cost += sum(r.estimated_cost_usd for r in step_results)
+
+                    step_patch = _adjudicate_worker_patches(step_results)
+                    if step_patch is None:
+                        receipt = self._failed_receipt(
+                            task=task,
+                            reason=f"FAIL: COUP step {step_idx} worker did not emit a valid JSON patch_files mapping.",
+                        )
+                    else:
+                        accumulated_patch.update(step_patch)
+                        receipt = self.verifier.verify(
+                            task_id=task.task_id,
+                            base_files=task.base_files,
+                            patch_files=accumulated_patch,
+                            protected_test_paths=task.protected_test_paths,
+                            verification_mode=task.verification_mode,
+                        )
+
+                    if receipt.verdict in ("PASS", "UNVERIFIED"):
+                        break
+                    last_feedback = f"{receipt.verdict}:{receipt.exit_code}:{receipt.stdout_tail[:160]}"
+
+                if receipt.verdict in ("PASS", "UNVERIFIED"):
+                    break
+
+        assert receipt is not None
         return ControllerOutcome(
             task_id=task.task_id,
             category=task.category,
             mode=mode,
-            waves_executed=min(1, self.max_waves),
-            coup_steps_executed=coup_steps,
+            waves_executed=waves_executed,
+            coup_steps_executed=coup_steps_executed,
             prefix_sha256=prefix.prefix_sha256,
-            wave_latency_ms=round(wave_latency_ms, 2),
+            wave_latency_ms=round(max_wave_latency_ms, 2),
             total_cost_usd=round(total_cost, 6),
             receipt=receipt,
         )
