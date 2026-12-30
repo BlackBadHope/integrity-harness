@@ -1,6 +1,7 @@
 """Isolated LIVE_PROOF verifier with OS sandbox isolation, process boundary enforcement, and ProofReceipt integrity."""
 from __future__ import annotations
 
+import ast
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -262,6 +263,85 @@ def detect_sandbox_backend(preferred: str = "auto") -> str | None:
     return result
 
 
+_DISCOVERY_RUNNER_CODE = r"""
+import json
+import os
+import resource
+import sys
+import unittest
+
+root = sys.argv[1]
+tests_dir = sys.argv[2]
+mode = sys.argv[3]
+cpu_s = int(sys.argv[4])
+mem_b = int(sys.argv[5])
+nproc = int(sys.argv[6])
+fsize_b = int(sys.argv[7])
+
+nonce = sys.stdin.readline().strip()
+try:
+    sys.stdin.close()
+except Exception:
+    pass
+
+resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
+resource.setrlimit(resource.RLIMIT_AS, (mem_b, mem_b))
+resource.setrlimit(resource.RLIMIT_FSIZE, (fsize_b, fsize_b))
+resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
+
+if mode == "process_boundary":
+    os.environ["WAVEPROOF_CANDIDATE_DIR"] = root
+    os.environ["WAVEPROOF_PYTHON"] = sys.executable
+    sys.path.insert(0, tests_dir)
+else:
+    sys.path.append(root)
+
+def _iter_tests(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _iter_tests(item)
+        else:
+            yield item
+
+suite = unittest.defaultTestLoader.discover(start_dir=tests_dir, top_level_dir=tests_dir)
+test_ids = []
+failed_loads = []
+for test in _iter_tests(suite):
+    tid = test.id()
+    if type(test).__name__ == "_FailedTest" or "unittest.loader._FailedTest" in tid:
+        failed_loads.append(tid)
+    else:
+        test_ids.append(tid)
+
+report = {"test_ids": sorted(set(test_ids)), "failed_loads": sorted(set(failed_loads))}
+sys.stdout.write("\n__WAVEPROOF_REPORT__" + nonce + " " + json.dumps(report, sort_keys=True) + "\n")
+sys.stdout.flush()
+sys.exit(0)
+"""
+
+
+def _collect_ast_test_ids(tests_dir: Path) -> list[str]:
+    """Static AST fallback for test IDs when pre-patch code has an expected pre-fix ImportError."""
+    if not tests_dir.exists():
+        return []
+    found: set[str] = set()
+    for py_file in sorted(tests_dir.rglob("test*.py")):
+        if not py_file.is_file():
+            continue
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        rel = py_file.relative_to(tests_dir).with_suffix("")
+        mod_name = ".".join(rel.parts)
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
+                        found.add(f"{mod_name}.{node.name}.{item.name}")
+    return sorted(found)
+
+
 _SANDBOX_RUNNER_CODE = r"""
 import importlib.abc
 import json
@@ -351,6 +431,11 @@ _orig_tr = {
     if hasattr(unittest.TestResult, name)
 }
 _orig_suite_run = unittest.TestSuite.run
+_orig_loader = {
+    name: getattr(unittest.TestLoader, name)
+    for name in ("discover", "getTestCaseNames", "loadTestsFromTestCase", "loadTestsFromModule")
+    if hasattr(unittest.TestLoader, name)
+}
 
 
 class _TrackedResult(unittest.TextTestResult):
@@ -413,6 +498,9 @@ for name, orig in _orig_tr.items():
         assertion_tampered = True
 if unittest.TestSuite.run is not _orig_suite_run:
     assertion_tampered = True
+for name, orig in _orig_loader.items():
+    if getattr(unittest.TestLoader, name, None) is not orig:
+        assertion_tampered = True
 
 # Secondary boundary check: verify no loaded module came from candidate dir in process_boundary mode
 if mode == "process_boundary":
@@ -689,14 +777,18 @@ class LiveProofVerifier:
                     )
 
             # Apply candidate patch inside temporary staging dir
+            # Wait: first check sandbox & collect baseline test inventory on PRE-PATCH code!
+            # Static patch validation happens on a separate check before touching pre-patch base.
+            stage_check = tmp_root / "patch_check"
+            shutil.copytree(root, stage_check)
             for rel, content in patch_files.items():
-                dest = _is_safe_rel_path(root, rel)
+                dest = _is_safe_rel_path(stage_check, rel)
                 assert dest is not None
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(content, encoding="utf-8", newline="\n")
 
-            post_patch_test_paths = _collect_test_paths(root, protected_test_paths)
-            post_patch_test_hash = _hash_files(root, post_patch_test_paths)
+            post_patch_test_paths = _collect_test_paths(stage_check, protected_test_paths)
+            post_patch_test_hash = _hash_files(stage_check, post_patch_test_paths)
             tampering_detected = (
                 post_patch_test_paths != baseline_test_paths
                 or post_patch_test_hash != baseline_test_hash
@@ -751,16 +843,104 @@ class LiveProofVerifier:
                         if t_dest is not None:
                             t_dest.parent.mkdir(parents=True, exist_ok=True)
                             t_dest.write_text(content, encoding="utf-8", newline="\n")
-                # Remove tests/ from writable candidate /work so candidate cannot confuse path layout
                 work_tests = root / "tests"
                 if work_tests.exists():
                     shutil.rmtree(work_tests)
                 mounted_tests_ro = tests_ro_dir
                 sandbox_tests_arg = "/tests_ro"
 
-            # Prepare sandbox-internal tmp/home dirs inside /work
+            # Phase A (IH3): Collect expected baseline test IDs on PRE-PATCH code inside the sandbox
             (root / ".tmp").mkdir(exist_ok=True)
             (root / ".home").mkdir(exist_ok=True)
+            drop_kw_base = _sandbox_drop_privs_kwargs(
+                tmp_root,
+                root,
+                empty_dir,
+                newroot_dir,
+                *([] if mounted_tests_ro is None else [mounted_tests_ro]),
+            )
+            disc_nonce = secrets.token_hex(32)
+            disc_inner = [
+                sys.executable,
+                "-I",
+                "-c",
+                _DISCOVERY_RUNNER_CODE,
+                "/work",
+                sandbox_tests_arg,
+                mode,
+                str(self.sandbox.cpu_limit_s),
+                str(self.sandbox.memory_limit_mb * 1024 * 1024),
+                str(self.sandbox.max_procs),
+                str(self.sandbox.max_fsize_mb * 1024 * 1024),
+            ]
+            disc_cmd = (
+                _build_bwrap_cmd(root, empty_dir, disc_inner, tests_ro_dir=mounted_tests_ro)
+                if sandbox_backend == "bwrap"
+                else _build_unshare_cmd(newroot_dir, root, disc_inner, tests_ro_dir=mounted_tests_ro)
+            )
+            try:
+                disc_proc = subprocess.run(
+                    disc_cmd,
+                    cwd=root,
+                    env=_minimal_subprocess_env(),
+                    input=disc_nonce + "\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout_s,
+                    check=False,
+                    **drop_kw_base,
+                )
+            except subprocess.TimeoutExpired:
+                duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+                return self._sign(
+                    task_id=task_id,
+                    verdict="FAIL",
+                    passed=False,
+                    exit_code=124,
+                    duration_ms=duration_ms,
+                    test_suite_sha256=baseline_test_hash,
+                    patch_sha256=patch_sha256,
+                    tampering_detected=False,
+                    utc_timestamp=t0.isoformat(),
+                    stdout_tail=f"TIMEOUT: baseline test discovery exceeded {self.timeout_s:.2f}s.",
+                    verification_mode=mode,
+                    sandbox_backend=sandbox_backend,
+                )
+
+            disc_report, _ = _extract_signed_report(disc_proc.stdout, disc_nonce)
+            expected_test_ids: list[str] = []
+            if disc_report is not None:
+                expected_test_ids = list(disc_report.get("test_ids") or [])
+                if disc_report.get("failed_loads"):
+                    ast_ids = _collect_ast_test_ids(mounted_tests_ro if mounted_tests_ro is not None else (root / "tests"))
+                    expected_test_ids = sorted(set(expected_test_ids) | set(ast_ids))
+            else:
+                expected_test_ids = _collect_ast_test_ids(mounted_tests_ro if mounted_tests_ro is not None else (root / "tests"))
+
+            if not expected_test_ids:
+                duration_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+                return self._sign(
+                    task_id=task_id,
+                    verdict="FAIL",
+                    passed=False,
+                    exit_code=96,
+                    duration_ms=duration_ms,
+                    test_suite_sha256=baseline_test_hash,
+                    patch_sha256=patch_sha256,
+                    tampering_detected=False,
+                    utc_timestamp=t0.isoformat(),
+                    stdout_tail="FAIL: zero tests discovered in pre-patch baseline suite.",
+                    verification_mode=mode,
+                    sandbox_backend=sandbox_backend,
+                )
+
+            # Phase B: Apply candidate patch into /work AFTER baseline discovery
+            for rel, content in patch_files.items():
+                dest = _is_safe_rel_path(root, rel)
+                assert dest is not None
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content, encoding="utf-8", newline="\n")
+
             drop_kw = _sandbox_drop_privs_kwargs(
                 tmp_root,
                 root,
@@ -859,7 +1039,17 @@ class LiveProofVerifier:
                     sandbox_backend=sandbox_backend,
                 )
 
-            runner_ok = bool(report.get("ok")) and proc.returncode == 0
+            succeeded_set = set(report.get("succeeded_ids") or [])
+            missing_tests = sorted(set(expected_test_ids) - succeeded_set)
+            skipped_tests = list(report.get("skipped_ids") or [])
+            runner_ok = (
+                bool(report.get("ok"))
+                and proc.returncode == 0
+                and not missing_tests
+                and not skipped_tests
+            )
+            if missing_tests and proc.returncode == 0:
+                tail = f"FAIL: baseline tests did not complete/succeed: {missing_tests}"
             if runner_ok:
                 if mode == "process_boundary":
                     verdict = "PASS"
@@ -875,7 +1065,7 @@ class LiveProofVerifier:
                 task_id=task_id,
                 verdict=verdict,
                 passed=passed,
-                exit_code=proc.returncode,
+                exit_code=proc.returncode if (runner_ok or proc.returncode != 0) else 96,
                 duration_ms=duration_ms,
                 test_suite_sha256=baseline_test_hash,
                 patch_sha256=patch_sha256,
