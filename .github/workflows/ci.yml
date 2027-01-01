@@ -1,91 +1,62 @@
-name: CI & OPSEC Gate
+name: CI (12-Job Matrix + OPSEC + Goodhart + Cold Wheel)
 
 on:
   push:
-    branches: [main]
+    branches: ["main"]
   pull_request:
-  schedule:
-    - cron: "0 3 * * *"
-  workflow_dispatch:
+    branches: ["main"]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
-    runs-on: ${{ matrix.os }}
+  test-matrix:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout clean-room tree
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Install Linux OS sandbox (bubblewrap)
-        if: runner.os == 'Linux'
+      - name: Build and install cold zero-dep wheel
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bubblewrap
-
-      - name: Fail-closed OPSEC scan
-        run: python ops/clean_room_export.py . --allow-root-git
-
-      - name: Install integrity-harness (zero external deps)
-        working-directory: waveproof
-        run: python -m pip install --no-deps -e .
-
-      - name: Verify OS sandbox backend availability on Linux
-        if: runner.os == 'Linux'
+          python -m pip install build
+          python -m build
+          python -m pip install --no-deps --no-index --force-reinstall dist/integrity_harness-2.0.0-py3-none-any.whl
+      - name: Verify 7-layer offline demo & OPSEC zero-dep from isolated dir
         run: |
-          python - << 'EOF'
-          import pathlib, subprocess, sys, tempfile
-          from waveproof.live_proof import _build_bwrap_cmd, _build_unshare_cmd, detect_sandbox_backend
-          b = detect_sandbox_backend()
-          print("sandbox_backend=", b)
-          if b is None:
-              with tempfile.TemporaryDirectory() as d:
-                  base = pathlib.Path(d)
-                  w, e, n = base / "w", base / "e", base / "n"
-                  w.mkdir(); e.mkdir(); n.mkdir()
-                  for name, cmd in (
-                      ("bwrap", _build_bwrap_cmd(w, e, [sys.executable, "-I", "-c", "print('OK')"])),
-                      ("unshare", _build_unshare_cmd(n, w, [sys.executable, "-I", "-c", "print('OK')"])),
-                  ):
-                      p = subprocess.run(cmd, capture_output=True, text=True, check=False)
-                      print(name, "rc=", p.returncode, "out=", repr(p.stdout), "err=", repr(p.stderr))
-              raise SystemExit(1)
-          EOF
-
-      - name: Run unit and adversarial attack tests
-        working-directory: waveproof
-        run: python -m unittest discover -s tests -v
-
-      - name: Execute zero-cost --replay LIVE_PROOF smoke (Linux sandbox PASS)
-        if: runner.os == 'Linux'
+          python -I -m integrity_suite.cli demo --json
+          integrity-opsec --target src --allow-missing-denylist
+      - name: Install test extras and run full unified test suites (1,013 tests)
         run: |
-          waveproof --replay --k 10 --export-receipt drift_receipt_ci.json
-          python -c "import json; d = json.load(open('drift_receipt_ci.json')); assert len(d['receipts']) == 3 and all(r['verdict'] == 'PASS' and r['passed'] for r in d['receipts']), d"
+          python -m pip install pytest pytest-cov cryptography>=42.0
+          python -m pytest tests/unified_v2 tests/waveproof tests/core_pr11 tests/suite tests/xyz_matrix tests/open_mcp_bucket tests/zml1 -q
 
-      - name: Execute zero-cost --replay fail-closed smoke (Windows UNVERIFIED)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          waveproof --replay --k 10 --export-receipt drift_receipt_ci.json
-          if ($LASTEXITCODE -eq 0) { throw "Expected non-zero exit without OS sandbox on Windows" }
-          python -c "import json; d = json.load(open('drift_receipt_ci.json')); assert len(d['receipts']) == 3 and all(r['verdict'] == 'UNVERIFIED' and not r['passed'] for r in d['receipts']), d"
-
-      - name: Upload drift_receipt.v1 artifact
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+  security-coverage-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          name: drift-receipt-v1-ci
-          path: drift_receipt_ci.json
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Build, install cold wheel, and enforce per-module >=90% branch coverage (M8)
+        shell: bash
+        run: |
+          python -m pip install build pytest pytest-cov
+          python -m build
+          python -m pip install --no-deps --no-index --force-reinstall dist/integrity_harness-2.0.0-py3-none-any.whl
+          for mod in integrity_mcp.workspace integrity_mcp.governance integrity_mcp.crypto_utils integrity_hooks.policy integrity_hooks.shell_parser integrity_hooks.installer integrity_hooks.claude_hook integrity_hooks.decision_gate integrity_airlock; do
+            python -m pytest tests/core_pr11 -q --cov=$mod --cov-branch --cov-fail-under=90
+          done

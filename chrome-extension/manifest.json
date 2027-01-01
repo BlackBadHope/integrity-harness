@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Integrity MCP Browser Companion (HITL)",
+  "version": "1.0.0",
+  "description": "100% ToS-compliant local HITL companion connecting your own logged-in browser tabs strictly to your own 127.0.0.1 Integrity MCP server. Zero cookies extracted, zero remote servers.",
+  "permissions": ["storage", "alarms", "activeTab"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "https://claude.ai/*",
+    "https://chatgpt.com/*",
+    "http://127.0.0.1:18971/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Integrity MCP Companion"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://claude.ai/*",
+        "https://chatgpt.com/*"
+      ],
+      "js": ["content_bridge.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src http://127.0.0.1:18971"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_FRONTEND_RENDER_PIPELINE",
+  "semver": "1.0.0",
+  "layer_class": "L3",
+  "cognitive_loop": [
+    "Trace layout thrashing, paint/composite bottlenecks, hydration mismatch, and main-thread jank",
+    "Audit reactive state tearing, stale closures, event-listener leaks, and focus traps",
+    "Check asset waterfall, LCP/CLS regressions, and viewport/DPI scaling",
+    "Verify graceful error boundaries and offline/slow-network states"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if no browser DOM, CSS layout, hydration, or UI render path is affected."
+}

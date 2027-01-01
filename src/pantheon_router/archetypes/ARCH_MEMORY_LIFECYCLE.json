@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_MEMORY_LIFECYCLE",
+  "semver": "1.0.0",
+  "layer_class": "L0",
+  "cognitive_loop": [
+    "Separate RSS/PSS growth from page-cache and slab reclaim pressure",
+    "Trace allocator fragmentation, reference cycles, and native buffer retention",
+    "Compare OOM-killer scores against cgroup memory.high/memory.max ceilings",
+    "Verify deterministic cleanup on exception, cancellation, and reconnect paths"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if memory usage, slab, GC, or allocator state is stable."
+}

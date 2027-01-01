@@ -1,0 +1,33 @@
+{
+  "id": "DOM_SECURITY_TRUST_BOUNDARY",
+  "isco_code": "ISCO-2529-TRUST",
+  "semver": "1.0.0",
+  "scope_boundaries": {
+    "in_scope": [
+      "secret redaction",
+      "prompt injection",
+      "taint fences",
+      "SSH/privilege boundaries"
+    ],
+    "out_of_scope": [
+      "UI styling"
+    ]
+  },
+  "failure_modes": [
+    {
+      "symptom": "secret leakage in artifact/dataset",
+      "root_cause": "missing fail-closed secret/PII redaction gate",
+      "probe": "automated PII/secret redaction gate + high-entropy scan",
+      "weight": 5
+    },
+    {
+      "symptom": "card prompt injection",
+      "root_cause": "unvalidated untrusted text injected into system prompt",
+      "probe": "static card/prompt security linter + injection pattern scan",
+      "weight": 5
+    }
+  ],
+  "knife_heuristics": [
+    "Enforce fail-closed redaction, nonce taint fences, and zero shell metacharacters on RO allowlists."
+  ]
+}

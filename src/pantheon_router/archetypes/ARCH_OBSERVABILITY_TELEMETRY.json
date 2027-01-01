@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_OBSERVABILITY_TELEMETRY",
+  "semver": "1.0.0",
+  "layer_class": "L2",
+  "cognitive_loop": [
+    "Distinguish real production degradation from telemetry pipeline drop or aggregation artifact",
+    "Check clock sync, sampling bias, high-cardinality metric drops, and alert fatigue",
+    "Correlate golden signals across logs, traces, and kernel counters using shared IDs",
+    "Verify blind-spot coverage where silent hangs emit zero error logs"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if monitoring, alerting, or telemetry fidelity is not in question."
+}

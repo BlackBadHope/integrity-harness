@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_SECURITY_BOUNDARY",
+  "semver": "1.0.0",
+  "layer_class": "L3",
+  "cognitive_loop": [
+    "Map trust boundaries, fail-closed write gates, and secret exposure paths",
+    "Detect security controls causing diagnostic self-lockout without weakening safety",
+    "Audit prompt-injection, taint-fence escapes, and privilege escalation vectors",
+    "Preserve all fail-closed write and credential invariants in every fix"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER for primary root cause if outage is purely operational with no boundary defect."
+}

@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_CONCURRENCY_LOCKS",
+  "semver": "1.0.0",
+  "layer_class": "L2",
+  "cognitive_loop": [
+    "Distinguish waiter timeout symptoms from why the lock/slot holder never released",
+    "Audit lock acquisition, release on timeout/exception, and critical-section I/O",
+    "Check orphan sessions, leaked counters, and lock-convoy amplification",
+    "Verify atomicity and idempotency of state transitions"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if no lock, slot, queue, or shared mutable state is contended."
+}

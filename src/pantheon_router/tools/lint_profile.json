@@ -1,0 +1,7 @@
+{
+  "schema": "macro_moe.lint_profile.v1",
+  "forbidden_bleed_regexes": [
+    "\\bINTERNAL-PRIVATE-[A-Z0-9]+\\b"
+  ],
+  "forbidden_envelope_tokens": []
+}

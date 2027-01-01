@@ -1,11 +1,13 @@
 __pycache__/
 *.py[cod]
-*.egg-info/
 .pytest_cache/
-.venv/
+.ruff_cache/
 dist/
 build/
-*.receipt.json
-drift_receipt_ci.json
+*.egg-info/
+.venv/
+venv/
 .env
 .env.*
+*.sqlite3-wal
+*.sqlite3-shm

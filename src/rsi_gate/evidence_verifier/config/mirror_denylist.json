@@ -1,0 +1,53 @@
+{
+  "schema": "live_evidence.mirror_denylist.v1",
+  "blocked_exact_hosts": [
+    "archive.is",
+    "archive.today",
+    "archive.ph",
+    "archive.md",
+    "archive.li",
+    "archive.vn",
+    "archive.fo",
+    "archive.org",
+    "web.archive.org",
+    "webcache.googleusercontent.com",
+    "xcancel.com",
+    "twstalker.com",
+    "fxtwitter.com",
+    "vxtwitter.com",
+    "fixupx.com",
+    "sotwe.com",
+    "ghostarchive.org",
+    "perma.cc",
+    "webcitation.org",
+    "cc.bingj.com",
+    "translate.goog",
+    "r.jina.ai"
+  ],
+  "blocked_suffixes": [
+    ".archive.is",
+    ".archive.today",
+    ".archive.ph",
+    ".archive.md",
+    ".archive.li",
+    ".archive.vn",
+    ".archive.fo",
+    ".archive.org",
+    ".xcancel.com",
+    ".twstalker.com",
+    ".fxtwitter.com",
+    ".vxtwitter.com",
+    ".fixupx.com",
+    ".sotwe.com",
+    ".ghostarchive.org",
+    ".perma.cc",
+    ".webcitation.org",
+    ".translate.goog",
+    ".webcache.googleusercontent.com",
+    ".cc.bingj.com",
+    ".r.jina.ai"
+  ],
+  "blocked_prefixes": [
+    "nitter."
+  ]
+}

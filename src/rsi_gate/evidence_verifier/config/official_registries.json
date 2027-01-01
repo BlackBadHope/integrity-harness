@@ -1,0 +1,15 @@
+{
+  "schema": "live_evidence.official_registries.v1",
+  "verified_live_utc": "2026-12-27T01:18:46Z",
+  "registries": [
+    {
+      "entity": "US Army",
+      "aliases": ["us army", "u.s. army", "united states army", "usamilitary"],
+      "url": "https://www.army.mil/socialmedia/",
+      "host": "www.army.mil",
+      "path_prefix": "/socialmedia/",
+      "expected_official_handle": "USArmy",
+      "expected_checkmark_type": "grey_government"
+    }
+  ]
+}
