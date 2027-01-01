@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_QUERY_EXECUTION_PLAN",
+  "semver": "1.0.0",
+  "layer_class": "L2",
+  "cognitive_loop": [
+    "Compare logical query intent against physical scan, join, and sort operators",
+    "Check index selectivity, stale statistics, parameter sniffing, and temp-disk spills",
+    "Inspect lock escalation, MVCC bloat, and vacuum/checkpoint interference",
+    "Verify pagination stability and N+1 round-trip amplification"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if no SQL/NoSQL query plan, index, or MVCC engine is involved."
+}

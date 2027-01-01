@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_DISTRIBUTED_BACKPRESSURE",
+  "semver": "1.0.0",
+  "layer_class": "L2",
+  "cognitive_loop": [
+    "Map producer arrival rates against consumer service capacity and queue bounds",
+    "Detect retry storms, thundering herds, and cascading timeout amplification",
+    "Check circuit-breaker thresholds, load-shedding priority, and dead-letter drains",
+    "Verify end-to-end deadline propagation across RPC hops"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if no queue buildup, retry storm, or backpressure cascade exists."
+}

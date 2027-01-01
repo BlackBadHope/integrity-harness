@@ -1,0 +1,62 @@
+{
+  "title": "RSI Convergence Gate State",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "mode",
+    "state",
+    "state_entered_at",
+    "probation_until",
+    "clean_streak",
+    "last_metrics",
+    "tickets",
+    "file_edits_24h",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0"},
+    "mode": {"type": "string", "enum": ["shadow", "enforced"]},
+    "state": {"type": "string", "enum": ["ACTIVE", "COOLING"]},
+    "state_entered_at": {"type": "number", "minimum": 0},
+    "probation_until": {"type": "number", "minimum": 0},
+    "clean_streak": {"type": "integer", "minimum": 0},
+    "last_metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["D_crit", "D_err", "C_net"],
+      "properties": {
+        "D_crit": {"type": "integer", "minimum": 0},
+        "D_err": {"type": "integer", "minimum": 0},
+        "C_net": {"type": "integer", "minimum": 0}
+      }
+    },
+    "tickets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["iterations", "last_updated"],
+        "properties": {
+          "iterations": {"type": "integer", "minimum": 0},
+          "accepted": {"type": "boolean"},
+          "last_updated": {"type": "number", "minimum": 0}
+        }
+      }
+    },
+    "file_edits_24h": {
+      "type": "object",
+      "additionalProperties": {"type": "array", "items": {"type": "number", "minimum": 0}}
+    },
+    "rejected_rollbacks_24h": {
+      "type": "object",
+      "additionalProperties": {"type": "array", "items": {"type": "number", "minimum": 0}}
+    },
+    "last_p2": {"type": "integer", "minimum": 0},
+    "file_history_sha256": {
+      "type": "object",
+      "additionalProperties": {"type": "array", "items": {"type": "string"}}
+    },
+    "updated_at": {"type": "number", "minimum": 0}
+  }
+}

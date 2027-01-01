@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_CRYPTO_IDENTITY_TRUST",
+  "semver": "1.0.0",
+  "layer_class": "L1",
+  "cognitive_loop": [
+    "Verify cryptographic provenance: signatures, key rotation, nonces, and expiry",
+    "Audit trust-chain boundaries, TLS pinning, audience claims, and replay protection",
+    "Check constant-time comparison, entropy sources, and secret-zeroization hygiene",
+    "Verify fail-closed behavior on missing or unverifiable credentials"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if no cryptography, JWT/signature verification, or identity chain is affected."
+}

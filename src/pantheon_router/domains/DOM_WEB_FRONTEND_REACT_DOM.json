@@ -1,0 +1,35 @@
+{
+  "id": "DOM_WEB_FRONTEND_REACT_DOM",
+  "isco_code": "ISCO-2513-WEB",
+  "semver": "1.0.0",
+  "scope_boundaries": {
+    "in_scope": [
+      "React",
+      "TypeScript",
+      "DOM",
+      "CSS layout",
+      "Core Web Vitals",
+      "hydration"
+    ],
+    "out_of_scope": [
+      "Linux cgroups"
+    ]
+  },
+  "failure_modes": [
+    {
+      "symptom": "LCP > 4s or layout shift CLS",
+      "root_cause": "render-blocking bundle, unoptimized hero image, or dynamic unsized DOM",
+      "probe": "Chrome DevTools performance trace + LCP breakdown",
+      "weight": 5
+    },
+    {
+      "symptom": "UI freeze or memory growth",
+      "root_cause": "uncleaned event listener/timer or render loop from unstable effect deps",
+      "probe": "heap snapshot diff + React profiler flamegraph",
+      "weight": 4
+    }
+  ],
+  "knife_heuristics": [
+    "Measure main-thread long tasks and heap retainers before rewriting components."
+  ]
+}

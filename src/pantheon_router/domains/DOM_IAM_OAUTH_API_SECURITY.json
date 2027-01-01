@@ -1,0 +1,36 @@
+{
+  "id": "DOM_IAM_OAUTH_API_SECURITY",
+  "isco_code": "ISCO-2529-IAM",
+  "semver": "1.0.0",
+  "scope_boundaries": {
+    "in_scope": [
+      "OAuth2",
+      "OIDC",
+      "JWT",
+      "RBAC",
+      "cookies",
+      "CSRF/SSRF",
+      "API keys"
+    ],
+    "out_of_scope": [
+      "CNC machining"
+    ]
+  },
+  "failure_modes": [
+    {
+      "symptom": "401/403 redirect loop",
+      "root_cause": "SameSite/Secure cookie drop, clock skew on JWT exp, or audience mismatch",
+      "probe": "Set-Cookie headers + decoded JWT header/claims (redacted)",
+      "weight": 5
+    },
+    {
+      "symptom": "broken access control / SSRF",
+      "root_cause": "missing tenant ownership check or unvalidated redirect/URL fetch",
+      "probe": "authorization matrix audit + outbound URL allowlist test",
+      "weight": 4
+    }
+  ],
+  "knife_heuristics": [
+    "Verify JWT issuer/audience/expiry, cookie flags, and fail-closed tenant checks."
+  ]
+}

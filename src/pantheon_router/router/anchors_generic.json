@@ -1,0 +1,37 @@
+{
+  "schema": "macro_moe.domain_anchors.v1",
+  "tech_domain_anchors": {
+    "DOM_POSTGRES_SQLITE_MVCC": "(?i)\\b(?:mariadb|mysql|innodb|myisam|repeatable[\\s_-]read|serializable|snapshot[\\s_-]isolation|row[\\s_-]lock[\\s_-]waits|buffer[\\s_-]pool|postgres(?:ql)?|sqlite|mvcc|wal[\\s_-]checkpoint|autovacuum|deadlock|btree|b-tree|connection\\s+pool)\\b",
+    "DOM_SECURITY_TRUST_BOUNDARY": "(?i)(?:\\b(?:sqli|sql\\s+injection|idor|csrf|xss|ssrf|rce|unserialize|allowed_classes|allowoverride|directory\\s+traversal|path\\s+traversal|prompt\\s+injection|sandbox\\s+escape|privilege\\s+escalation|display_errors|vhost(?:s)?|apache|symlink(?:\\s+escape)?|chroot|realpath|secret\\s+leak|drop\\s+table|union\\s+select|xp_cmdshell)\\b|(?:\\.env\\b|or\\s+1\\s*=\\s*1|<script\\b|onerror\\s*=|javascript:|alert\\s*\\())",
+    "DOM_IAM_OAUTH_API_SECURITY": "(?i)\\b(?:rbac|checkaccess|oauth|oidc|jwt|bearer\\s+token|api\\s+key|csrf\\s+token|authz|authn|session\\s+fixation|cookie\\s+hijack|least[\\s_-]privilege)\\b",
+    "DOM_WEB_FRONTEND_REACT_DOM": "(?i)(?:\\b(?:leaflet|geojson|canvas\\s+editor|chart\\.js|highcharts|react|nextjs|vite|webpack|rollup|esbuild|parcel|tree[\\s_-]?shaking|lazy[\\s_-]?chunks?|code[\\s_-]?splitting|bundle\\s+size|tailwind|dom\\s+reflow|hydration|css|scss|html|frontend|browser\\s+ui|mobile\\s+ui|responsive|viewport|touch\\s+targets?|overflow-[xy]|flexbox|media\\s+quer(?:y|ies)|z-index|aspect-ratio|object-fit|border[\\s_-]radius|box-shadow|grid-template|font-size|line-height|safari|chromium|firefox|safe-area|bottom\\s+sheet|ui\\s+polish|layout\\s+shift|layout\\s+thrashing|modal\\s+clipping|css\\s+layout|cls\\s+shift|hud)\\b|(?:\\.[a-z][a-z0-9]*(?:-[a-z0-9]+){2,})|(?:\\b(?:top|bottom|left|right|width|height):\\s*\\d+px)|(?:\\b\\d{1,4}px\\b))",
+    "DOM_KUBERNETES_CONTAINERS": "(?i)\\b(?:kubernetes|k8s|kubectl|helm|crashloopbackoff|hpa\\b|pod\\s+eviction|containerd|coredns|kubelet|deployment\\s+rollout|dockerfile|docker\\s+compose)\\b"
+  },
+  "non_tech_required_anchors": {},
+  "pair_overrides": [
+    {
+      "id": "frontend_penalize_iam",
+      "kind": "penalize_when_all_absent",
+      "trigger_any_domains": [
+        "DOM_WEB_FRONTEND_REACT_DOM"
+      ],
+      "trigger_min_hits": 2,
+      "absent_domains": [
+        "DOM_IAM_OAUTH_API_SECURITY",
+        "DOM_SECURITY_TRUST_BOUNDARY"
+      ],
+      "target_domain": "DOM_IAM_OAUTH_API_SECURITY",
+      "penalty": -0.18
+    },
+    {
+      "id": "security_payload_penalize_frontend",
+      "kind": "penalize_when_absent",
+      "trigger_any_domains": [
+        "DOM_SECURITY_TRUST_BOUNDARY"
+      ],
+      "trigger_min_hits": 1,
+      "target_domain": "DOM_WEB_FRONTEND_REACT_DOM",
+      "penalty": -0.18
+    }
+  ]
+}

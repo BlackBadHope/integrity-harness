@@ -1,0 +1,35 @@
+{
+  "id": "DOM_POSTGRES_SQLITE_MVCC",
+  "isco_code": "ISCO-2521-DB",
+  "semver": "1.0.0",
+  "scope_boundaries": {
+    "in_scope": [
+      "PostgreSQL",
+      "SQLite WAL",
+      "MVCC",
+      "vacuum",
+      "checkpoint",
+      "B-tree locks"
+    ],
+    "out_of_scope": [
+      "browser CSS"
+    ]
+  },
+  "failure_modes": [
+    {
+      "symptom": "growing table bloat and query slowdown",
+      "root_cause": "long idle-in-transaction blocking vacuum or WAL checkpoint",
+      "probe": "pg_stat_activity / sqlite wal_checkpoint status",
+      "weight": 5
+    },
+    {
+      "symptom": "sudden write stalls",
+      "root_cause": "checkpoint I/O spike or SQLITE_BUSY under synchronous=FULL",
+      "probe": "pg_stat_bgwriter / pragma busy_timeout + WAL frame count",
+      "weight": 4
+    }
+  ],
+  "knife_heuristics": [
+    "Check oldest open transaction XID and WAL file size before adding indexes."
+  ]
+}

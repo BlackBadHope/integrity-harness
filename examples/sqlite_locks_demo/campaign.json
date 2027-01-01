@@ -1,0 +1,166 @@
+{
+  "budget": {
+    "max_evals": 320,
+    "max_tier2_pairs": 12,
+    "max_tier3_waves": 2,
+    "max_wall_s": 300,
+    "randomize_order": true,
+    "replicates": 3,
+    "rtb_every_factors": 2,
+    "rtb_in_factorial": true,
+    "rtb_rel_tol": 0.3
+  },
+  "campaign_id": "sqlite_locks_demo",
+  "categories": [
+    {
+      "features": {
+        "ops_per_worker": 3
+      },
+      "id": "Cat-1",
+      "name": "LOW_OPS_BURST",
+      "ops_per_worker": 3,
+      "risk_class": "concurrent_rw"
+    },
+    {
+      "features": {
+        "ops_per_worker": 5
+      },
+      "id": "Cat-2",
+      "name": "HEAVY_CONTENTION",
+      "ops_per_worker": 5,
+      "risk_class": "concurrent_rw"
+    }
+  ],
+  "constraints": [],
+  "description": "Real multi-threaded write contention across SQLite WAL shared, per-file lock, staging fan-in, and SHA-256 CAS.",
+  "factors": [
+    {
+      "baseline": "0",
+      "group": "X",
+      "id": "X1",
+      "levels": {
+        "0": {
+          "label": "wal_shared",
+          "lock_mode": "wal_shared"
+        },
+        "A": {
+          "label": "file_lock",
+          "lock_mode": "file_lock"
+        },
+        "B": {
+          "label": "staging_fanin",
+          "lock_mode": "staging_fanin"
+        },
+        "C": {
+          "label": "cas_sha256",
+          "lock_mode": "cas_sha256"
+        }
+      },
+      "name": "Lock Strategy",
+      "zero_deploy": true
+    },
+    {
+      "baseline": "0",
+      "group": "Y",
+      "id": "X2",
+      "levels": {
+        "0": {
+          "concurrency_k": 2,
+          "label": "k2"
+        },
+        "A": {
+          "concurrency_k": 4,
+          "label": "k4"
+        },
+        "B": {
+          "concurrency_k": 8,
+          "label": "k8"
+        }
+      },
+      "name": "Writer Concurrency k",
+      "zero_deploy": true
+    },
+    {
+      "baseline": "0",
+      "group": "Y",
+      "id": "X3",
+      "levels": {
+        "0": {
+          "contention_r": 0.0,
+          "label": "r0_disjoint"
+        },
+        "A": {
+          "contention_r": 0.25,
+          "label": "r25"
+        },
+        "B": {
+          "contention_r": 0.5,
+          "label": "r50"
+        }
+      },
+      "name": "Shared File Contention r",
+      "zero_deploy": true
+    },
+    {
+      "baseline": "0",
+      "cost_weight": 1.0,
+      "group": "Z",
+      "id": "X4",
+      "levels": {
+        "0": {
+          "busy_timeout_ms": 100,
+          "label": "100ms"
+        },
+        "A": {
+          "busy_timeout_ms": 1000,
+          "label": "1000ms"
+        }
+      },
+      "name": "SQLite Busy Timeout",
+      "zero_deploy": false
+    }
+  ],
+  "metrics": [
+    {
+      "direction": "max",
+      "id": "ops_per_sec",
+      "noise_floor_abs": 15.0,
+      "noise_floor_rel": 0.08,
+      "weight": 0.55
+    },
+    {
+      "direction": "min",
+      "id": "conflicts",
+      "noise_floor_abs": 1.0,
+      "noise_floor_rel": 0.08,
+      "weight": 0.25
+    },
+    {
+      "direction": "max",
+      "hard_fail": {
+        "op": "<",
+        "value": 0.95
+      },
+      "id": "success_rate",
+      "noise_floor_abs": 0.01,
+      "weight": 0.2
+    },
+    {
+      "direction": "constraint",
+      "hard_fail": {
+        "op": ">",
+        "value": 0.0
+      },
+      "id": "fs_errors"
+    }
+  ],
+  "probe": {
+    "adapter": "python_callable",
+    "function": "run_probe",
+    "script": "probe.py",
+    "timeout_s": 30,
+    "warm_worker": true
+  },
+  "schema": "xyz.campaign.v1",
+  "target_system": "sqlite-locks"
+}

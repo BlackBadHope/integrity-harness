@@ -1,0 +1,88 @@
+{
+  "schema": "macro_moe.provenance.v1",
+  "edition": "open-core",
+  "no_client_derived_training_data": true,
+  "default_provenance_source": "internal_owned_synthetic_or_public_oss",
+  "archetype_count": 10,
+  "domain_count": 5,
+  "combinatorial_capacity": 50,
+  "archetypes": [
+    {
+      "id": "ARCH_BUILD_CI_REPRODUCIBILITY",
+      "sha256": "2020745421fa9a8fac9b2c010809c6f72a474e0b136ce32675e385c687b30982",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_CONCURRENCY_LOCKS",
+      "sha256": "9033373d111471675eb79fcd2d457a023b9accc1af1ed0f72b1a72bae342f922",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_CRYPTO_IDENTITY_TRUST",
+      "sha256": "e71ff7ce85db1b299af5137b956fe30aba580198065335603c956818f0ba2c3e",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_DISTRIBUTED_BACKPRESSURE",
+      "sha256": "e2683c0aeb5875a6ab527948391dec940bbc2c537c7ae33fac8f387cdf1e94d8",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_FRONTEND_RENDER_PIPELINE",
+      "sha256": "86f809e477ea4cb956d302098df921aacbacdba80a0e0edbdd6104db91f4d521",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_MEMORY_LIFECYCLE",
+      "sha256": "1a1f8aba9314833f14438b88bd2023e035fdd21c266288038a50a77d2ad01b68",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_OBSERVABILITY_TELEMETRY",
+      "sha256": "03cdf8b5bd49be3709f4982b025ff3fba2ec51fa444750ff3bfa380f31160aaa",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_OMISSION_PREMORTEM",
+      "sha256": "8efab9efc4668e1a48e72718443c96e43cc32d745504a1055270e7412a2e13c5",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_QUERY_EXECUTION_PLAN",
+      "sha256": "c72a869715ded677bca440412b4deaeeb129a4c4799e9027bf96086389910885",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "ARCH_SECURITY_BOUNDARY",
+      "sha256": "7ed8a218075f705c57155c9c876a55784721ea610d066e259b43e58afac98748",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    }
+  ],
+  "domains": [
+    {
+      "id": "DOM_IAM_OAUTH_API_SECURITY",
+      "sha256": "5572e0173a66ccbb35b3aa4db7eb90321f17b6e6a4a8ea5e1a21bff4faec153b",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "DOM_KUBERNETES_CONTAINERS",
+      "sha256": "3f15ba3a7e7efd8473954e1dbbec3546fdfa32ec53f3548c06e87977189d3716",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "DOM_POSTGRES_SQLITE_MVCC",
+      "sha256": "98b655f14c99610ad3694563cf65903930a8f4609d856e02eb1365de003470c1",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "DOM_SECURITY_TRUST_BOUNDARY",
+      "sha256": "c01b82c5ed97c45d95bf9b85f424159e7de012d5f2627604977375c5670d7a88",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    },
+    {
+      "id": "DOM_WEB_FRONTEND_REACT_DOM",
+      "sha256": "3325406e0feef4b588b45cbd7d8bb301fca7a8d4f72f989a81391db27cffe53e",
+      "provenance_source": "internal_owned_synthetic_or_public_oss"
+    }
+  ]
+}

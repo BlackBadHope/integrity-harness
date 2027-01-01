@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" role="img" aria-labelledby="arch-title-l arch-desc-l">
+  <title id="arch-title-l">Integrity Suite 6-Layer Mechanical Boundary Architecture</title>
+  <desc id="arch-desc-l">Untrusted LLM agents cross a fail-closed mechanical boundary into six pure-Python stdlib layers.</desc>
+  <defs>
+    <linearGradient id="wallGradL" gradientUnits="userSpaceOnUse" x1="36" y1="194" x2="1164" y2="194">
+      <stop offset="0%" stop-color="#B91C1C"/>
+      <stop offset="50%" stop-color="#B45309"/>
+      <stop offset="100%" stop-color="#B91C1C"/>
+    </linearGradient>
+    <marker id="arrowL" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="1198" height="638" rx="16" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+
+  <!-- Zone A: Untrusted LLM Context -->
+  <rect x="36" y="28" width="1128" height="122" rx="12" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1" stroke-dasharray="6 4"/>
+  <text x="56" y="54" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.2" fill="#475569">UNTRUSTED LLM CONTEXT WINDOW · PROMPTS DRIFT AFTER TURN 30</text>
+
+  <!-- 4 Agent Cards -->
+  <g transform="translate(56, 70)">
+    <rect x="0" y="0" width="252" height="60" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="16" y="26" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="650" fill="#0F172A">Odysseus + Ajax 9B</text>
+    <text x="16" y="45" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#475569">local llama.cpp / vLLM / MCP</text>
+  </g>
+  <g transform="translate(334, 70)">
+    <rect x="0" y="0" width="252" height="60" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="16" y="26" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="650" fill="#0F172A">Claude Code</text>
+    <text x="16" y="45" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#475569">stdio MCP + pre-tool hooks</text>
+  </g>
+  <g transform="translate(612, 70)">
+    <rect x="0" y="0" width="252" height="60" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="16" y="26" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="650" fill="#0F172A">Codex CLI / Cursor</text>
+    <text x="16" y="45" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#475569">IDE shims + CAS patches</text>
+  </g>
+  <g transform="translate(890, 70)">
+    <rect x="0" y="0" width="254" height="60" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="16" y="26" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="650" fill="#0F172A">Custom / Local Agents</text>
+    <text x="16" y="45" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#475569">BYO OpenAI-compatible API</text>
+  </g>
+
+  <!-- Vertical connectors down through boundary -->
+  <line x1="182" y1="130" x2="182" y2="236" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrowL)"/>
+  <line x1="460" y1="130" x2="460" y2="236" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrowL)"/>
+  <line x1="738" y1="130" x2="738" y2="236" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrowL)"/>
+  <line x1="1017" y1="130" x2="1017" y2="236" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arrowL)"/>
+
+  <!-- Zone B: Mechanical Boundary Line -->
+  <line x1="36" y1="194" x2="1164" y2="194" stroke="url(#wallGradL)" stroke-width="2.5" stroke-dasharray="10 6"/>
+  <rect x="330" y="176" width="540" height="36" rx="18" fill="#FEF2F2" stroke="#B91C1C" stroke-width="1.2"/>
+  <text x="600" y="199" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1.0" fill="#991B1B">MECHANICAL BOUNDARY · OUTSIDE CONTEXT · FAIL-CLOSED</text>
+
+  <!-- Zone C: 6 Stdlib Layers -->
+  <!-- L1 -->
+  <g transform="translate(36, 246)">
+    <rect x="0" y="0" width="356" height="144" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="18" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#4338CA">LAYER 1 · integrity_mcp</text>
+    <text x="18" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Path Jail, SQLite WAL &amp; Killswitch</text>
+    <text x="18" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">Triggers reject UPDATE/DELETE; CAS rewind;</text>
+    <text x="18" y="90" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">blocks .env, .git, symlinks, UNC/ADS.</text>
+    <rect x="18" y="106" width="320" height="24" rx="6" fill="#FEF2F2" stroke="#FECACA" stroke-width="0.8"/>
+    <text x="28" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#991B1B">BLOCKED: ../.env traversal &amp; WAL tamper</text>
+  </g>
+
+  <!-- L2 -->
+  <g transform="translate(422, 246)">
+    <rect x="0" y="0" width="356" height="144" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="18" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#4338CA">LAYER 2 · pantheon_router</text>
+    <text x="18" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Pantheon &lt;4 ms CPU Router</text>
+    <text x="18" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">Model2Vec + BM25 fallback, 0 MiB VRAM;</text>
+    <text x="18" y="90" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">loads focused failure-mode packs per task.</text>
+    <rect x="18" y="106" width="320" height="24" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8"/>
+    <text x="28" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#065F46">ROUTED: locks + MVCC pack in 1.4 ms</text>
+  </g>
+
+  <!-- L3 -->
+  <g transform="translate(808, 246)">
+    <rect x="0" y="0" width="356" height="144" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="18" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#4338CA">LAYER 3 · integrity_hooks</text>
+    <text x="18" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">File Locks &amp; Decision Gate</text>
+    <text x="18" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">Cross-session touch_ledger prevents clobbers;</text>
+    <text x="18" y="90" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">hard-stops prod mutations &amp; secret reads.</text>
+    <rect x="18" y="106" width="320" height="24" rx="6" fill="#FEF2F2" stroke="#FECACA" stroke-width="0.8"/>
+    <text x="28" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#991B1B">ESCALATED: prod DB migration -&gt; human</text>
+  </g>
+
+  <!-- L4 -->
+  <g transform="translate(36, 414)">
+    <rect x="0" y="0" width="356" height="144" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="18" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#4338CA">LAYER 4 · rsi_gate</text>
+    <text x="18" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Goodhart AST &amp; Dual-Wave Gate</text>
+    <text x="18" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">Inspects test diffs via Python AST directly;</text>
+    <text x="18" y="90" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">pairs audit wave with blind red-team check.</text>
+    <rect x="18" y="106" width="320" height="24" rx="6" fill="#FEF2F2" stroke="#FECACA" stroke-width="0.8"/>
+    <text x="28" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#991B1B">CAUGHT: assert status==401 -&gt; assert True</text>
+  </g>
+
+  <!-- L5 -->
+  <g transform="translate(422, 414)">
+    <rect x="0" y="0" width="356" height="144" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="18" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#4338CA">LAYER 5 · kahn_swarm + arbiter</text>
+    <text x="18" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">DAG Scheduler &amp; Deadlock Arbiter</text>
+    <text x="18" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">Rejects cyclic graphs; AIMD + WAL recovery;</text>
+    <text x="18" y="90" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">BYO adapters for llama.cpp / vLLM / CLI.</text>
+    <rect x="18" y="106" width="320" height="24" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8"/>
+    <text x="28" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#065F46">VERIFIED: DAG valid, A&lt;-&gt;B cycle rejected</text>
+  </g>
+
+  <!-- L6 -->
+  <g transform="translate(808, 414)">
+    <rect x="0" y="0" width="356" height="144" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="18" y="26" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#4338CA">LAYER 6 · integrity_observability</text>
+    <text x="18" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Zero-Echo OPSEC &amp; Forensics</text>
+    <text x="18" y="72" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">Scans repo for keys/PII without printing the</text>
+    <text x="18" y="90" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#475569">matched token into stdout, logs, or JSON.</text>
+    <rect x="18" y="106" width="320" height="24" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8"/>
+    <text x="28" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#065F46">ZERO-ECHO: rule_id + sha256 prefix only</text>
+  </g>
+
+  <!-- Zone D: Footer strip -->
+  <rect x="36" y="582" width="1128" height="34" rx="8" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="54" y="603" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#475569">Pure Python 3.10+ stdlib · 0 third-party dependencies · 0 MiB VRAM · Linux / macOS / Windows</text>
+  <text x="1146" y="603" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#047857">FAIL-CLOSED BY DEFAULT</text>
+</svg>

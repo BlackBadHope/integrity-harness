@@ -1,0 +1,25 @@
+{
+  "schema": "locale_packs.v1",
+  "en": {
+    "claim_markers": [
+      "verified",
+      "confirmed",
+      "passed",
+      "zero errors",
+      "10/10"
+    ],
+    "hedges": [
+      "likely",
+      "probably",
+      "unverified",
+      "hypothesis"
+    ],
+    "negations": [
+      "failed",
+      "blocked",
+      "denied",
+      "error",
+      "mismatch"
+    ]
+  }
+}

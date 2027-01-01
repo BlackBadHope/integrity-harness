@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Integrity MCP Companion</title>
+  <style>
+    :root {
+      --bg-canvas: #070b14;
+      --bg-surface: #0e1525;
+      --bg-inset: #080d18;
+      --bg-elevated: #152036;
+      --bg-hover: #1b2a46;
+      --border-hairline: rgba(148, 175, 205, 0.18);
+      --border-strong: rgba(148, 175, 205, 0.34);
+      --ink-primary: #edf4ff;
+      --ink-secondary: #b7c8de;
+      --ink-muted: #7f97b4;
+      --accent-teal: #5eead4;
+      --accent-ink: #04161a;
+      --teal-soft: rgba(94, 234, 212, 0.14);
+      --state-idle: #60a5fa;
+      --state-idle-soft: rgba(96, 165, 250, 0.14);
+      --state-idle-ring: rgba(96, 165, 250, 0.36);
+      --state-paired: #34d399;
+      --state-paired-soft: rgba(52, 211, 153, 0.15);
+      --state-paired-ring: rgba(52, 211, 153, 0.44);
+      --state-paused: #fbbf24;
+      --state-paused-soft: rgba(251, 191, 36, 0.15);
+      --state-paused-ring: rgba(251, 191, 36, 0.44);
+      --state-blocked: #f87171;
+      --state-blocked-soft: rgba(248, 113, 113, 0.16);
+      --state-blocked-ring: rgba(248, 113, 113, 0.46);
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 320px;
+      margin: 0;
+      padding: 0;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font: 12.5px/1.45 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      padding: 10px;
+    }
+
+    .hud-shell {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 14px 32px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Dynamic Guard Hero Header */
+    .guard-hero {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 10px;
+      border-radius: 10px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-hairline);
+      transition-property: border-color, background-color;
+      transition-duration: 180ms;
+      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    .hud-shell[data-guard-state="paired"] .guard-hero {
+      border-color: var(--state-paired-ring);
+      background: rgba(52, 211, 153, 0.06);
+    }
+
+    .hud-shell[data-guard-state="paused"] .guard-hero {
+      border-color: var(--state-paused-ring);
+      background: rgba(251, 191, 36, 0.06);
+    }
+
+    .hud-shell[data-guard-state="blocked"] .guard-hero {
+      border-color: var(--state-blocked-ring);
+      background: rgba(248, 113, 113, 0.07);
+    }
+
+    .guard-ring {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      background: var(--state-idle-soft);
+      border: 1.5px solid var(--state-idle-ring);
+      color: var(--state-idle);
+      transition-property: border-color, background-color, color;
+      transition-duration: 180ms;
+    }
+
+    .hud-shell[data-guard-state="paired"] .guard-ring {
+      background: var(--state-paired-soft);
+      border-color: var(--state-paired-ring);
+      color: var(--state-paired);
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.12);
+    }
+
+    .hud-shell[data-guard-state="paused"] .guard-ring {
+      background: var(--state-paused-soft);
+      border-color: var(--state-paused-ring);
+      color: var(--state-paused);
+      box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.12);
+    }
+
+    .hud-shell[data-guard-state="blocked"] .guard-ring {
+      background: var(--state-blocked-soft);
+      border-color: var(--state-blocked-ring);
+      color: var(--state-blocked);
+    }
+
+    .guard-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .guard-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink-primary);
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--state-idle-soft);
+      border: 1px solid var(--state-idle-ring);
+      color: var(--state-idle);
+      flex-shrink: 0;
+    }
+
+    .hud-shell[data-guard-state="paired"] .state-pill {
+      background: var(--state-paired-soft);
+      border-color: var(--state-paired-ring);
+      color: var(--state-paired);
+    }
+
+    .hud-shell[data-guard-state="paused"] .state-pill {
+      background: var(--state-paused-soft);
+      border-color: var(--state-paused-ring);
+      color: var(--state-paused);
+    }
+
+    .hud-shell[data-guard-state="blocked"] .state-pill {
+      background: var(--state-blocked-soft);
+      border-color: var(--state-blocked-ring);
+      color: var(--state-blocked);
+    }
+
+    .state-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .guard-origin {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-shell[data-guard-state="paired"] .guard-origin {
+      color: var(--ink-secondary);
+    }
+
+    /* Security / Permission Boundary Strip */
+    .boundary-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+    }
+
+    .boundary-chip {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 4px 5px;
+      border-radius: 7px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 10px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    .boundary-chip strong {
+      color: var(--ink-secondary);
+      font-weight: 600;
+    }
+
+    /* Token Field */
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .field-endpoint {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-muted);
+      font-size: 10.5px;
+    }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--ink-muted);
+      pointer-events: none;
+    }
+
+    input {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px 0 30px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-inset);
+      color: var(--ink-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      outline: none;
+      transition-property: border-color, background-color, box-shadow;
+      transition-duration: 140ms;
+    }
+
+    input::placeholder {
+      color: var(--ink-muted);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+    }
+
+    input:focus {
+      border-color: var(--accent-teal);
+      background: var(--bg-elevated);
+      box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.14);
+    }
+
+    /* Action Controls */
+    .actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 7px;
+    }
+
+    button {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-variant-numeric: tabular-nums;
+      transition-property: background-color, border-color, color, transform, filter;
+      transition-duration: 140ms;
+      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    button:active {
+      transform: scale(0.96);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent-teal);
+      outline-offset: 2px;
+    }
+
+    .btn-primary {
+      background: var(--accent-teal);
+      color: var(--accent-ink);
+      border-color: rgba(94, 234, 212, 0.72);
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.06);
+    }
+
+    .pause {
+      background: var(--bg-elevated);
+      color: var(--ink-secondary);
+      border-color: var(--border-hairline);
+    }
+
+    .pause:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+      border-color: var(--border-strong);
+    }
+
+    .hud-shell[data-guard-state="paused"] .pause {
+      background: var(--state-paused-soft);
+      border-color: var(--state-paused-ring);
+      color: var(--state-paused);
+    }
+
+    /* Telemetry Status Console */
+    .status-box {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-hairline);
+      border-left: 3px solid var(--state-idle);
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+    }
+
+    .hud-shell[data-guard-state="paired"] .status-box {
+      border-left-color: var(--state-paired);
+    }
+
+    .hud-shell[data-guard-state="paused"] .status-box {
+      border-left-color: var(--state-paused);
+    }
+
+    .hud-shell[data-guard-state="blocked"] .status-box {
+      border-left-color: var(--state-blocked);
+    }
+
+    .status {
+      font-size: 11px;
+      line-height: 1.42;
+      color: var(--ink-secondary);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-shell" id="hud-shell" data-guard-state="idle">
+    <div class="guard-hero">
+      <div class="guard-ring" id="guard-ring" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L4 6v6c0 5.25 3.4 9.74 8 11 4.6-1.26 8-5.75 8-11V6l-8-4z"></path>
+          <path d="M9 12l2 2 4-4"></path>
+        </svg>
+      </div>
+      <div class="guard-meta">
+        <div class="guard-top">
+          <h3>Integrity Guard</h3>
+          <span class="state-pill" id="guard-badge">
+            <span class="state-dot"></span>
+            <span id="guard-badge-text">STANDBY</span>
+          </span>
+        </div>
+        <div class="guard-origin" id="guard-origin">No tab paired · local loopback</div>
+      </div>
+    </div>
+
+    <div class="boundary-strip" aria-label="Security boundaries">
+      <span class="boundary-chip" title="Strict loopback endpoint"><strong>:18971</strong> local</span>
+      <span class="boundary-chip" title="No browser cookies extracted"><strong>0</strong> cookies</span>
+      <span class="boundary-chip" title="Explicit human-in-the-loop pairing"><strong>HITL</strong> click</span>
+    </div>
+
+    <div class="field-group">
+      <label class="field-label" for="tok">
+        <span>Pairing Token</span>
+        <span class="field-endpoint">127.0.0.1:18971</span>
+      </label>
+      <div class="input-wrap">
+        <svg class="input-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <input type="password" id="tok" placeholder="Paste token from local MCP..." autocomplete="off" />
+      </div>
+    </div>
+
+    <div class="actions">
+      <button type="button" id="btn-pair" class="btn-primary">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        </svg>
+        <span>Pair Active Tab</span>
+      </button>
+      <button type="button" id="btn-pause" class="pause">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+          <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+        </svg>
+        <span id="btn-pause-label">Pause Guard</span>
+      </button>
+    </div>
+
+    <div class="status-box">
+      <div class="status" id="st">Loopback-only · HITL click required · Zero cookies read.</div>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

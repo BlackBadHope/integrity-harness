@@ -1,0 +1,34 @@
+{
+  "id": "DOM_KUBERNETES_CONTAINERS",
+  "isco_code": "ISCO-2522-K8S",
+  "semver": "1.0.0",
+  "scope_boundaries": {
+    "in_scope": [
+      "Kubernetes",
+      "containerd",
+      "cgroup pods",
+      "liveness probes",
+      "ingress"
+    ],
+    "out_of_scope": [
+      "SQL business logic"
+    ]
+  },
+  "failure_modes": [
+    {
+      "symptom": "CrashLoopBackOff with exit 137",
+      "root_cause": "container OOMKilled by memory limit or node eviction",
+      "probe": "kubectl describe pod + dmesg oom-killer",
+      "weight": 5
+    },
+    {
+      "symptom": "intermittent 502/504 during deploy",
+      "root_cause": "preStop hook missing while kube-proxy/ingress drains endpoints",
+      "probe": "endpoint slice timeline + pod terminationGracePeriod",
+      "weight": 4
+    }
+  ],
+  "knife_heuristics": [
+    "Always correlate container exit code, probe timeouts, and endpoint drain order."
+  ]
+}

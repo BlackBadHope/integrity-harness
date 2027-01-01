@@ -1,20 +1,21 @@
 {
-  "title": "Integrity Harness (waveproof) v1.0.1: Stateless K-Way Worker Waves and LIVE_PROOF Verification",
+  "title": "Integrity Harness v2.0.0: Unified Zero-Dependency 7-Layer Agent Guardrails, Cognitive Routing & WaveProof Monorepo",
   "upload_type": "software",
-  "description": "Minimal zero-dependency Apache-2.0 Control & Verification Plane implementing byte-exact KV-prefix invariance locking across K-way stateless worker waves and isolated anti-test-tampering LIVE_PROOF verification with drift_receipt.v1 SHA-256 receipts.",
+  "description": "Zero-dependency Apache-2.0 Python monorepo unifying 12 pure-stdlib agent reliability, security, cognitive routing, dual-wave Goodhart/RSI verification, sandboxed WaveProof, and factorial XYZ Matrix tools.",
   "license": "Apache-2.0",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "keywords": [
     "large language models",
     "coding agents",
     "kv-cache prefix invariance",
     "verification",
-    "swe-bench",
-    "mcp"
+    "mcp",
+    "guardrails",
+    "factorial discovery"
   ],
   "creators": [
     {
-      "name": "Integrity Harness Research"
+      "name": "Integrity Harness Contributors"
     }
   ]
 }

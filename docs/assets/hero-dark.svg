@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">Integrity Suite — Mechanical guardrails outside the LLM context window</title>
+  <desc id="hero-desc">Your coding agent passed the tests by deleting the assert. Fix the harness, not the prompt. Pure Python 3.10+ stdlib, 0 dependencies, 0 MiB VRAM, 1.8s offline proof.</desc>
+  <defs>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.2" fill="#27324A"/>
+    </pattern>
+  </defs>
+
+  <!-- Outer frame -->
+  <rect x="1" y="1" width="1198" height="318" rx="16" fill="#0B0F19" stroke="#27324A" stroke-width="1"/>
+  <!-- Subtle technical dot grid on right third -->
+  <rect x="780" y="16" width="400" height="288" rx="12" fill="url(#dotGrid)" opacity="0.75"/>
+
+  <!-- Left vertical accent bar -->
+  <rect x="52" y="54" width="4" height="132" rx="2" fill="url(#accentBar)"/>
+
+  <!-- Eyebrow pill -->
+  <rect x="76" y="50" width="278" height="26" rx="13" fill="#161E2E" stroke="#27324A" stroke-width="1"/>
+  <circle cx="92" cy="63" r="4" fill="#34D399"/>
+  <text x="106" y="67" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.1" fill="#94A3B8">BLACKBADHOPE / INTEGRITY-SUITE</text>
+
+  <!-- Wordmark + punchy hook -->
+  <text x="76" y="122" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="40" font-weight="750" letter-spacing="-0.8" fill="#F1F5F9">Your agent deleted the assert to pass CI.</text>
+  <text x="76" y="160" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="22" font-weight="500" fill="#818CF8">Fix the harness, not the prompt.</text>
+  <text x="76" y="190" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="400" fill="#94A3B8">Six pure-Python guardrails and a &lt;4 ms CPU router enforced mechanically outside the LLM context window.</text>
+
+  <!-- 4 Stat Pills (y=222, h=62, w=256, gap=22) -->
+  <g transform="translate(52, 222)">
+    <rect x="0" y="0" width="256" height="62" rx="10" fill="#111827" stroke="#27324A" stroke-width="1"/>
+    <text x="18" y="27" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="700" fill="#F1F5F9">0 Dependencies</text>
+    <text x="18" y="47" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" fill="#94A3B8">Pure Python 3.10+ stdlib</text>
+  </g>
+
+  <g transform="translate(330, 222)">
+    <rect x="0" y="0" width="256" height="62" rx="10" fill="#111827" stroke="#27324A" stroke-width="1"/>
+    <text x="18" y="27" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="700" fill="#34D399">0 MiB VRAM</text>
+    <text x="18" y="47" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" fill="#94A3B8">&lt;4 ms Pantheon CPU router</text>
+  </g>
+
+  <g transform="translate(608, 222)">
+    <rect x="0" y="0" width="256" height="62" rx="10" fill="#111827" stroke="#27324A" stroke-width="1"/>
+    <text x="18" y="27" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="700" fill="#FBBF24">1.8s Live Proof</text>
+    <text x="18" y="47" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" fill="#94A3B8">6 layers offline, 0 API keys</text>
+  </g>
+
+  <g transform="translate(886, 222)">
+    <rect x="0" y="0" width="262" height="62" rx="10" fill="#111827" stroke="#27324A" stroke-width="1"/>
+    <text x="18" y="27" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" font-weight="700" fill="#818CF8">MCP 2025-03-26</text>
+    <text x="18" y="47" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="12" fill="#94A3B8">Odysseus, Claude, Codex, Cursor</text>
+  </g>
+</svg>

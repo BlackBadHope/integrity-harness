@@ -1,48 +1,50 @@
-# Integrity Harness (`waveproof`)
+# Integrity Harness (`v2.0.0`)
 
-**Zero-dependency Control & Verification Plane for stateless K-way LLM worker waves and isolated `LIVE_PROOF` patch verification.**
+**Zero-dependency local execution guardrails, cognitive routing, dual-wave Goodhart/RSI verification, sandboxed WaveProof, and 12 unified pure-Python stdlib agent engineering tools.**
 
-[![PyPI](https://img.shields.io/pypi/v/integrity-harness)](https://pypi.org/project/integrity-harness/)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](waveproof/LICENSE)
-[![Website](https://img.shields.io/badge/Web-integrityharness.dev-0b0b0c)](https://integrityharness.dev)
+- **Single install:** `pip install integrity-harness` (`dependencies = []`, Python `3.10–3.13`, `Apache-2.0`)
+- **Backward compatible:** 100% CLI parity with `waveproof --replay --k 10`, `integrity-harness`, `integrity`, `integrity-mcp`, and `integrity-opsec`.
+- **Offline out of the box:** `< 2 MB` wheel with `< 4 ms` CPU BM25 cognitive routing (optional signed SHA-256 Model2Vec neural weights via `integrity pull-weights`).
 
-> **Live Browser PR Auditor:** Measure real AI-PR slop, 48h hunk-thrash loops, and CI burn with zero login at **[prburn.pages.dev](https://prburn.pages.dev)** ([BlackBadHope/prburn](https://github.com/BlackBadHope/prburn), MIT).
-
-- **Python 3.11+ stdlib only** (`dependencies = []`) — auditable in minutes.
-- **Byte-exact KV prefix invariance lock** (`assert len({r.prefix_sha256}) == 1`) for Gemini Context Caching, SGLang RadixAttention, and vLLM Automatic Prefix Caching.
-- **Anti-test-tampering `LIVE_PROOF` verifier** emitting `drift_receipt.v1` receipts: keyless `sha256-checksum` (`unattested` integrity checksum by default) or keyed HMAC-SHA256 (`attested` receipt when `WAVEPROOF_RECEIPT_HMAC_KEY` or `LiveProofVerifier(hmac_key=...)` is configured).
-- **Hard pre-call budget guard** (`--max-cost 0.45`) and **stdio MCP server** (`waveproof --mcp-stdio`, exposing `fanout_explore`, `fdcr_adjudicate`, and sandbox-gated `live_proof_verify`).
-
-## Quickstart
+## 20-Second Quickstart
 
 ```bash
-pip install integrity-harness
-
-# 1. Zero-cost local replay ($0.00; trusted PASS requires a Linux OS sandbox: bwrap or unshare+setpriv)
-waveproof --replay --k 10 --export-receipt receipt.json
-
-# 2. Expose the stdio MCP server (fanout_explore, fdcr_adjudicate; live_proof_verify only when OS-sandboxed)
-waveproof --mcp-stdio
+pip install integrity-harness   # or from source: pip install .
+integrity demo                  # 7-layer live offline proof (<2.5s, 0 API keys)
+integrity doctor                # Verify ACTIVE Claude Code hook protection
+waveproof --replay --k 10       # Byte-exact KV-prefix invariance & drift_receipt.v1
+integrity tools                 # List all 12 unified pure-Python tools
 ```
 
-- **OS sandbox fail-closed behavior (Linux / Windows / macOS):**
-  - **Linux:** Native `bwrap` (bubblewrap) or Linux `unshare`+`setpriv` namespaces are auto-detected for trusted `PASS` (`verification_mode="process_boundary"`).
-  - **Windows:** Enable a trusted Linux OS sandbox via **WSL2** (`waveproof --replay --sandbox wsl` or `WAVEPROOF_ENABLE_WSL_SANDBOX=1`) or a hardened OCI container (**Docker** / **Podman** via `--sandbox docker` / `--sandbox podman` or `WAVEPROOF_ENABLE_CONTAINER_SANDBOX=1`).
-  - **macOS:** Enable a hardened OCI container (**Docker** or **Podman** via `--sandbox docker` / `--sandbox podman` or `WAVEPROOF_ENABLE_CONTAINER_SANDBOX=1`).
-  - Without an active OS sandbox (default on Windows/macOS unless opted in), `LiveProofVerifier` intentionally fails closed with `UNVERIFIED` (`passed=False`, non-zero CLI exit) **without executing untrusted code**.
-- **Process-boundary tests (`waveproof.boundary_helper`):** Ordinary `unittest` tests that `import` candidate modules can only receive `self_reported` (`passed=False`). Use `call_candidate_json(...)` or `run_candidate_python(...)` from `waveproof.boundary_helper` to invoke candidate code across an OS process boundary and earn trusted `PASS`. See the runnable example in [`examples/process_boundary_example/`](examples/process_boundary_example/).
-- **MCP `live_proof_verify` gating:** `waveproof --mcp-stdio` exposes `live_proof_verify` **only** when an OS sandbox is available. On unsandboxed hosts, `live_proof_verify` is omitted from `tools/list` and direct calls fail closed with `UNVERIFIED` (JSON-RPC error `-32001`).
-- See [`waveproof/SECURITY.md`](waveproof/SECURITY.md) for the full threat model, verdict matrix (`PASS`, `self_reported`, `FAIL`, `UNVERIFIED`), and receipt integrity verification (`verify_receipt_checksum`, `verify_receipt_attestation`, `verify_receipt_integrity`).
+## Cross-Platform WaveProof OS Sandboxes (`LIVE_PROOF`)
 
-## Repository Layout
+`waveproof` enforces fail-closed isolation (`process_boundary` via `waveproof.boundary_helper` — helpers `call_candidate_json` and `run_candidate_python`; see `examples/process_boundary_example/`):
+- **Linux:** `bwrap` (Bubblewrap) or `unshare` + `setpriv`
+- **Windows:** `WSL2` (`--sandbox wsl`), `Docker`, or `Podman`
+- **macOS:** `Docker` or `Podman` container sandbox
+- **No active OS sandbox:** fails closed with verdict `UNVERIFIED` (`passed=False`) without executing untrusted candidate code.
 
-- [`waveproof/`](waveproof/) — Python package source, full documentation ([`waveproof/README.md`](waveproof/README.md)), tests, [`SECURITY.md`](waveproof/SECURITY.md), and [`DATA_FLOW.md`](waveproof/DATA_FLOW.md).
-- [`ops/`](ops/) — Clean-room OPSEC scanner and release manifest enforced by CI.
+## 7-Layer Architecture & 12 Unified Pure-Python Products
 
-## Links
+| Layer | Package(s) in `src/` | Role |
+|---|---|---|
+| **1. Execution Kernel** | `integrity_mcp` | MCP `2025-03-26` (stdio + loopback HTTP), append-only SQLite WAL, Path Jail, `HARD` write-lease checks, CAS patches, monotonic Killswitch |
+| **2. Cognitive Router** | `pantheon_router` | `<4 ms` CPU BM25/MMR router (`0 MiB VRAM`), `8,280` clean cards, optional signed SHA-256 Model2Vec asset (`integrity pull-weights`) |
+| **3. Hooks & Airlock** | `integrity_hooks`, `integrity_airlock`, `integrity_immune`, `integrity_token_guard` | Hardened Claude/Cursor/Codex hooks (`RunnerFlagSpec`, `-I` isolation, packaged `rules/`), Selective Human Decision Gate, Airlock v2, Token Guard |
+| **4. Dual-Wave & Goodhart** | `rsi_gate` | Blind Red-Team dual-wave verification, AST Goodhart test-tampering detector (`integrity goodhart`), `Uroboros T0` |
+| **5. Sandboxed WaveProof** | `waveproof` | Stateless K-way worker waves with KV-prefix lock, OS-sandboxed `LIVE_PROOF` (`bwrap`/`unshare`/WSL2/Docker), `drift_receipt.v1` |
+| **6. Swarm & Gateway** | `kahn_swarm`, `supreme_arbiter`, `open_mcp_bucket` | Topological Kahn DAG planner, deadlock detector, clean BYO adapters (zero consumer UIA/DOM web-session drivers), self-hosted MCP gateway |
+| **7. Observability & Kits** | `integrity_observability`, `integrity_suite`, `xyz_matrix`, `zml1`, `agent_killswitch`, `agent_token_forensics`, `evidence_gate`, `agent_governance_suite`, `swarm_consensus_kit`, `uroboros_audit_kit` | Zero-Echo OPSEC gate, Causal Depth, loopback Deck UI, factorial XYZ Matrix engine, 172-line stdlib ONNX-DAG (`zml1`), and 6 standalone security kits |
 
-- **Website & Specification:** [https://integrityharness.dev](https://integrityharness.dev)
-- **PyPI Package:** [https://pypi.org/project/integrity-harness/](https://pypi.org/project/integrity-harness/)
-- **Companion Systems Paper (v5.1):** [BlackBadHope/cloud-stateless-worker-waves](https://github.com/BlackBadHope/cloud-stateless-worker-waves)
-- **AI-Agent PR Forensics CLI:** [BlackBadHope/causal-damper](https://github.com/BlackBadHope/causal-damper)
-- **Live Browser AI-PR Slop & CI Burn Auditor:** [prburn.pages.dev](https://prburn.pages.dev) ([BlackBadHope/prburn](https://github.com/BlackBadHope/prburn))
+## Ecosystem Satellite Repositories (Kept Outside Python Wheel)
+
+To keep `pip install integrity-harness` strictly zero-dependency pure Python (`<2 MB`), non-Python tools, websites, and research datasets remain dedicated satellite repositories:
+- [integrityharness.dev (`integrity-landing`)](https://github.com/BlackBadHope/integrity-landing) — Project website & interactive verifier
+- [`causal-damper`](https://github.com/BlackBadHope/causal-damper) & [`prburn`](https://github.com/BlackBadHope/prburn) — Zero-dep Node.js PR forensics CLIs
+- [`cloud-stateless-worker-waves`](https://github.com/BlackBadHope/cloud-stateless-worker-waves) & [`agentops-10d`](https://github.com/BlackBadHope/agentops-10d) — Research papers & 10-day swarm telemetry dataset
+
+## Non-Goals & OPSEC Boundaries
+
+- **Zero consumer UIA/DOM session scraping:** All consumer browser/UIA drivers are strictly excluded; only official BYO API/CLI adapters and an optional user-installed loopback `chrome-extension/` are included.
+- **Fail-closed by default:** Without an active OS sandbox (`bwrap`, `unshare`+`setpriv`, Windows `WSL2`, `Docker`/`Podman`, or macOS container/helper via `process_boundary_example` / `boundary_helper`), `waveproof LIVE_PROOF` returns `UNVERIFIED` (`passed=False`); Zero-Echo OPSEC never echoes raw secret values.
+- **Core hook protection:** `integrity hooks install --ide claude` installs isolated `python -I` hooks; run `integrity doctor` to verify `ACTIVE` protection status.

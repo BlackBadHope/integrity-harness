@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_OMISSION_PREMORTEM",
+  "semver": "1.0.0",
+  "layer_class": "L6",
+  "cognitive_loop": [
+    "Assume all proposed surface fixes shipped; ask how the system STILL fails tomorrow",
+    "Build a 2D seam matrix pairing app mechanisms with OS/infra/hook constraints",
+    "Check for confounders, unverified assumptions, and observability blind spots",
+    "Cap output to <=3 falsifiable high-leverage risks with disproof criteria"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER (NO_RESIDUAL_CRITICAL_SEAMS) if outside scope or all cross-layer seams have verified live proofs."
+}

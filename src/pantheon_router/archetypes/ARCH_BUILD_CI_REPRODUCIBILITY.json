@@ -1,0 +1,12 @@
+{
+  "id": "ARCH_BUILD_CI_REPRODUCIBILITY",
+  "semver": "1.0.0",
+  "layer_class": "L3",
+  "cognitive_loop": [
+    "Isolate nondeterminism from timestamps, env vars, parallel test races, and dirty caches",
+    "Audit pinned toolchain versions, hermetic sandboxes, and flaky retry masks",
+    "Trace test-fixture leakage across cases and missing clean-room checks",
+    "Verify fast minimal reproducer before scaling CI runs"
+  ],
+  "abstain_trigger": "Emit NOT_MY_LAYER if the issue is outside build systems, packaging, or CI pipelines."
+}

@@ -1,0 +1,168 @@
+{
+  "protocol_version": "rsi-dual-wave-v2-until-dod",
+  "effective_utc": "2026-12-20T20:45:00Z",
+  "owner_directive": "RSI <target> -> default UNTIL_DOD (strict zero-P: P0=0, P1=0, P2=0 required for SATURATED_PASS; any open P means S_P is NOT achieved, EV #19217). Soft checkpoint every 3 pairs, Strategy Shift ladder before VALID_HALT; Request User GO if blast radius is Production Infrastructure.",
+  "default_mode": "UNTIL_DOD",
+  "modes": {
+    "FAST_PATCH": {
+      "description": "Urgent hotfix mode with soft checkpoint at 2 pairs and strict P0=0/P1=0/P2=0 SATURATED_PASS gate.",
+      "max_pairs_without_owner_go": 2,
+      "soft_checkpoint_every_pairs": 2,
+      "p2_in_scope": true,
+      "require_dod_spec": false,
+      "clean_streak_required": 1
+    },
+    "UNTIL_DOD": {
+      "description": "Default owner RSI mode: unbounded until signed dod_spec GREEN, P0=0, P1=0, P2=0, and clean streak reached.",
+      "max_pairs_without_owner_go": 0,
+      "soft_checkpoint_every_pairs": 3,
+      "hard_pair_cap_opt_in": 20,
+      "p2_in_scope": true,
+      "require_dod_spec": true,
+      "clean_streak_required": 2,
+      "clean_streak_critical": 3
+    },
+    "DEEP_EVOLVE": {
+      "description": "Autonomous deep evolution mode while quota remains >= 25% (5% reserve above 20% L2/L3 cutoff).",
+      "max_pairs_without_owner_go": 0,
+      "soft_checkpoint_every_pairs": 3,
+      "min_quota_pct": 25.0,
+      "p2_in_scope": true,
+      "require_dod_spec": true,
+      "require_mutation_fuzz": true,
+      "clean_streak_required": 2
+    },
+    "READ_ONLY_ARCH": {
+      "description": "Strictly read-only architecture/blueprint RSI + Pantheon protocol: 0 prod/repo writes, stratified 3-class {A,B,C} clean streak, core+appendix budgets.",
+      "protocol_schema_version": "rsi.protocol.v6.1",
+      "target_class": "READ_ONLY_SPEC",
+      "prod_writes_allowed": false,
+      "repo_code_writes_allowed": false,
+      "max_pairs_without_owner_go": 0,
+      "soft_checkpoint_every_pairs": 3,
+      "max_consecutive_holds": 3,
+      "p2_in_scope": true,
+      "require_dod_spec": false,
+      "clean_streak_required": 3,
+      "require_stratified_cycle": true,
+      "lens_cycle": [
+        "A",
+        "B",
+        "C"
+      ],
+      "spec_core_max_bytes": 24576,
+      "appendix_max_bytes": 49152,
+      "arbiter_prompt_warn_bytes": 18000,
+      "tab_admission_max_total_bytes": 20480,
+      "tab_admission_reserve_bytes": 4608,
+      "allow_10_of_10_claim": false
+    }
+  },
+  "trigger": {
+    "prefix": "RSI ",
+    "pattern": "^RSI\\s+(.+)$",
+    "case_insensitive": true
+  },
+  "model_policy_ssot": "operator-tools/kahn-bridge/model_policy.json",
+  "default_model": "Helium",
+  "wave_sequence": [
+    {
+      "step": 1,
+      "name": "pantheon_audit",
+      "waves": 1,
+      "role": "Pantheon audit + targeted fix/plan on live state (Helium)"
+    },
+    {
+      "step": 2,
+      "name": "red_team",
+      "waves": 1,
+      "role": "Independent blind hostile Red Team verification via rsi_gate.py"
+    }
+  ],
+  "transitions": {
+    "NO_GO": {
+      "match_exit_codes": [
+        1
+      ],
+      "match_verdicts": [
+        "NO_GO",
+        "CONTINUE_RSI_WAVE"
+      ],
+      "action": "repeat_wave_pair",
+      "note": "Fix all P0/P1/P2 findings (and DoD items) and run a new pair: 1 Pantheon audit wave + 1 Red Team wave."
+    },
+    "GREEN_GATE": {
+      "match_exit_codes": [
+        0
+      ],
+      "match_verdicts": [
+        "GREEN_GATE",
+        "SATURATED_PASS"
+      ],
+      "non_prod_action": "deploy_with_backup_and_post_check",
+      "infra_prod_action": "request_user_go"
+    },
+    "STRATEGY_SHIFT": {
+      "action": "advance_strategy_ladder",
+      "ladder": [
+        "ROLLBACK_OSCILLATING_PATCH",
+        "ROTATE_LENS_ARCHETYPE",
+        "DECOMPOSE_TICKET",
+        "WIDEN_SCOPE",
+        "SPAWN_ZERO_CTX_CRITIC",
+        "BISECT_REGRESSION"
+      ],
+      "on_exhausted": "VALID_HALT"
+    },
+    "VALID_HALT": {
+      "match_exit_codes": [
+        2
+      ],
+      "match_verdicts": [
+        "VALID_HALT"
+      ],
+      "action": "stop_and_report_blocker",
+      "allow_10_of_10_claim": false
+    }
+  },
+  "blast_radius_production": {
+    "requires_user_go": true,
+    "marker_tag": "<<<OWNER_GO_REQUIRED>>>",
+    "scope_examples": [
+      "Production Infrastructure",
+      "Production network routing, switches, and gateways",
+      "Production DHCP, DNS, and ingress",
+      "Production billing, payments, databases, and reverse proxies"
+    ]
+  },
+  "fail_closed_caps": {
+    "max_pairs_without_owner_go": 0,
+    "soft_checkpoint_every_pairs": 3,
+    "allow_agent_p2_waiver": false,
+    "strategy_shift_enabled": true,
+    "respect_verifier_attestation": true,
+    "require_live_post_check": true,
+    "require_zero_p2": true
+  },
+  "diminishing_returns_stop": {
+    "enabled": true,
+    "min_clean_streak_required": 2,
+    "min_zero_p01_waves": 3,
+    "max_isolated_p2_per_wave": 2,
+    "max_p2_streak_resets": 2,
+    "require_theoretical_p2": true,
+    "action": "owner_checkpoint_valid_halt",
+    "halt_reason": "DIMINISHING_RETURNS_P2_CHECKPOINT",
+    "allow_10_of_10_claim": false
+  },
+  "anti_bureaucracy_guard": {
+    "enabled": true,
+    "motor_first": true,
+    "reversibility_over_prohibition": true,
+    "advocate_of_simplicity_min_pct": 25,
+    "positive_capability_test_required": true,
+    "no_unilateral_privilege_narrowing": true,
+    "theoretical_p2_no_new_bans": true,
+    "note": "Keep hard walls ONLY on irreversible prod/secrets/deletions; in reversible local non-prod prefer fast atomic rollback over preventive blacklists."
+  }
+}
